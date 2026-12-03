@@ -23,6 +23,16 @@ function Body({ className = "", children }: Slot) {
   return <div className={`min-h-0 flex-1 overflow-y-auto px-2 ${className}`}>{children}</div>;
 }
 
+/** The app's mark and name, first in `Nav.Header`. */
+function Title({ icon, className = "", children }: Slot & { icon?: ReactNode }) {
+  return (
+    <div className={`flex items-center gap-2 px-2 py-2 font-semibold ${className}`}>
+      {icon}
+      {children}
+    </div>
+  );
+}
+
 function Footer({ className = "", children }: Slot) {
   return (
     <div className={`vt-border flex items-center justify-start gap-1 border-t p-2 ${className}`}>
@@ -83,6 +93,7 @@ function Row<E extends ElementType = "button">({
 }
 
 Nav.Header = Header;
+Nav.Title = Title;
 Nav.Body = Body;
 Nav.Footer = Footer;
 Nav.Section = Section;

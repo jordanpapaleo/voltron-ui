@@ -71,3 +71,16 @@ it("Row can render as a link", () => {
   expect(link).toHaveAttribute("href", "#x");
   expect(link).not.toHaveAttribute("type");
 });
+
+it("Title shows the app's mark and name at the top of the nav", () => {
+  render(
+    <Nav label="Navigation">
+      <Nav.Header>
+        <Nav.Title icon={<svg data-testid="mark" />}>Helm</Nav.Title>
+      </Nav.Header>
+    </Nav>,
+  );
+  const title = screen.getByText("Helm");
+  expect(title).toHaveClass("flex", "items-center", "gap-2", "px-2", "py-2", "font-semibold");
+  expect(title).toContainElement(screen.getByTestId("mark"));
+});
