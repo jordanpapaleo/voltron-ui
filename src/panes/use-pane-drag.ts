@@ -2,11 +2,12 @@
 // pane, the center swaps them. Pointer events (not HTML5 drag-and-drop, which
 // Tauri windows with file drop enabled swallow).
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { setDragCursor } from "./drag-cursor";
 import type { Edge } from "./model";
 
 const THRESHOLD = 4;
-/** Central share of a pane (each axis) that means "swap". */
-const CENTER = 0.4;
+/** Central share of a pane (each axis) that means "center" (swap / merge). */
+const CENTER = 0.5;
 
 export interface DropTarget {
   targetId: string;
@@ -33,10 +34,37 @@ export function dropEdge(
   return distances[0][0];
 }
 
-function targetAt(x: number, y: number, dragging: string): DropTarget | null {
-  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-vt-pane]");
+/**
+ * The pane under the point, or — in the gutter between panes — the nearest
+ * pane of the same workspace. The dragged pane itself is a valid target too
+ * (dropping there changes nothing).
+ */
+export function paneAt(x: number, y: number): HTMLElement | null {
+  const hit = document.elementFromPoint(x, y);
+  const direct = hit?.closest<HTMLElement>("[data-vt-pane]");
+  if (direct) return direct;
+  const workspace = hit?.closest<HTMLElement>("[data-vt-workspace]");
+  if (!workspace) return null;
+  let best: HTMLElement | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const pane of workspace.querySelectorAll<HTMLElement>(":scope > [data-vt-pane]")) {
+    if (pane.hidden) continue;
+    const box = pane.getBoundingClientRect();
+    const dx = Math.max(box.left - x, 0, x - box.right);
+    const dy = Math.max(box.top - y, 0, y - box.bottom);
+    const distance = Math.hypot(dx, dy);
+    if (distance < bestDistance) {
+      best = pane;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function targetAt(x: number, y: number): DropTarget | null {
+  const el = paneAt(x, y);
   const id = el?.dataset.vtPane;
-  if (!el || !id || id === dragging) return null;
+  if (!el || !id) return null;
   return { targetId: id, edge: dropEdge(el.getBoundingClientRect(), x, y) };
 }
 
@@ -48,6 +76,7 @@ export function usePaneDrag(onDrop: (id: string, target: DropTarget) => void) {
 
   const cancel = useCallback(() => {
     pending.current = null;
+    setDragCursor(false);
     setState(null);
   }, []);
 
@@ -59,17 +88,21 @@ export function usePaneDrag(onDrop: (id: string, target: DropTarget) => void) {
         if (!current && Math.hypot(event.clientX - p.x, event.clientY - p.y) < THRESHOLD) {
           return current;
         }
-        return { id: p.id, target: targetAt(event.clientX, event.clientY, p.id) };
+        setDragCursor(true);
+        return { id: p.id, target: targetAt(event.clientX, event.clientY) };
       });
     };
     const up = (event: globalThis.PointerEvent) => {
       const p = pending.current;
       if (!p) return;
       pending.current = null;
+      setDragCursor(false);
       setState((current) => {
         if (current) {
-          const target = targetAt(event.clientX, event.clientY, p.id);
-          if (target) queueMicrotask(() => dropRef.current(p.id, target));
+          const target = targetAt(event.clientX, event.clientY);
+          // Dropping on itself is allowed and changes nothing.
+          if (target && target.targetId !== p.id)
+            queueMicrotask(() => dropRef.current(p.id, target));
         }
         return null;
       });
@@ -82,6 +115,7 @@ export function usePaneDrag(onDrop: (id: string, target: DropTarget) => void) {
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key);
     return () => {
+      if (pending.current) setDragCursor(false);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -90,8 +124,12 @@ export function usePaneDrag(onDrop: (id: string, target: DropTarget) => void) {
   }, [cancel]);
 
   const start = useCallback((id: string, event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+    // Header buttons don't start a drag, except a dedicated drag handle (a grip).
+    const button = (event.target as HTMLElement).closest("button");
+    if (event.button !== 0 || (button && !button.hasAttribute("data-vt-drag-handle"))) return;
     pending.current = { id, x: event.clientX, y: event.clientY };
+    // A grip grabs right away; a header waits for real movement so clicks stay clicks.
+    if (button) setDragCursor(true);
   }, []);
 
   return { dragging: state, start };

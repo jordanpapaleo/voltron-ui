@@ -3,7 +3,6 @@ import type { Direction } from "./model";
 
 export interface PaneContextValue {
   id: string;
-  active: boolean;
   /** More than one pane is open. */
   several: boolean;
   maximized: boolean;

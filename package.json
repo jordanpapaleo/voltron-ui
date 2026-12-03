@@ -9,7 +9,9 @@
     "url": "https://github.com/jordanpapaleo/voltron-ui.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "vite-plugin.js",
+    "vite-plugin.d.ts"
   ],
   "sideEffects": [
     "**/*.css"
@@ -21,7 +23,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./voltron.css": "./dist/voltron.css"
+    "./voltron.css": "./dist/voltron.css",
+    "./vite": {
+      "types": "./vite-plugin.d.ts",
+      "import": "./vite-plugin.js"
+    }
   },
   "scripts": {
     "dev": "vite --config vite.demo.config.ts",

@@ -1,0 +1,106 @@
+import { act, renderHook } from "@testing-library/react";
+import { createDock, useDock } from "./dock-store";
+import { emptyDock } from "./model";
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+const make = () => createDock({ storageKey: "dock", initial: emptyDock("main") });
+const tabs = (dock: ReturnType<typeof make>, group = "main") =>
+  dock.getState().groups[group]?.tabs.map((t) => t.tool);
+
+it("openTool opens a new tab for multi-instance tools", () => {
+  const dock = make();
+  dock.openTool({ id: "chat", multiple: true });
+  dock.openTool({ id: "chat", multiple: true });
+  expect(tabs(dock)).toEqual(["chat", "chat"]);
+  const ids = dock.getState().groups.main.tabs.map((t) => t.id);
+  expect(new Set(ids).size).toBe(2);
+});
+
+it("openTool focuses the existing tab of a single-instance tool", () => {
+  const dock = make();
+  dock.openTool({ id: "changes" });
+  dock.openTool({ id: "files" });
+  dock.openTool({ id: "changes" });
+  expect(tabs(dock)).toEqual(["changes", "files"]);
+  const active = dock.getState().groups.main.activeTabId;
+  expect(dock.getState().groups.main.tabs.find((t) => t.id === active)?.tool).toBe("changes");
+});
+
+it("openTool carries app data and can target a group", () => {
+  const dock = make();
+  dock.openTool({ id: "note", multiple: true }, { data: { noteId: "01X" } });
+  expect(dock.getState().groups.main.tabs[0].data).toEqual({ noteId: "01X" });
+});
+
+it("saves every change and restores it", () => {
+  const dock = make();
+  dock.openTool({ id: "chat", multiple: true });
+  dock.openTool({ id: "terminal" });
+  const terminal = dock.getState().groups.main.tabs[1].id;
+  dock.splitTab(terminal, "right");
+  expect(make().getState()).toEqual(dock.getState());
+});
+
+it("runs group operations", () => {
+  const dock = make();
+  dock.openTool({ id: "a" });
+  dock.openTool({ id: "b" });
+  const b = dock.getState().groups.main.tabs[1].id;
+  dock.splitTab(b, "bottom");
+  const [, other] = Object.keys(dock.getState().groups);
+  dock.toggleMaximizeGroup(other);
+  expect(dock.getState().layout.maximizedId).toBe(other);
+  dock.closeGroup(other);
+  expect(Object.keys(dock.getState().groups)).toEqual(["main"]);
+});
+
+it("falls back to the initial dock when saved data is corrupt", () => {
+  localStorage.setItem("dock", "{broken");
+  expect(make().getState()).toEqual(emptyDock("main"));
+});
+
+it("keeps working when storage is unavailable", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("quota");
+  });
+  const dock = make();
+  dock.openTool({ id: "chat" });
+  expect(tabs(dock)).toEqual(["chat"]);
+});
+
+it("useDock re-renders on change", () => {
+  const dock = make();
+  const { result } = renderHook(() => useDock(dock));
+  act(() => dock.openTool({ id: "chat" }));
+  expect(result.current.groups.main.tabs).toHaveLength(1);
+});
+
+it("moveGroup places a group beside another, or merges it on a center drop", () => {
+  const dock = make();
+  dock.openTool({ id: "a" });
+  dock.openTool({ id: "b" });
+  dock.openTool({ id: "c" });
+  const [, b, c] = dock.getState().groups.main.tabs.map((t) => t.id);
+  dock.splitTab(b, "right");
+  dock.splitTab(c, "right");
+  const order = () =>
+    (dock.getState().layout.root as { children: { id: string }[] }).children.map((n) =>
+      dock
+        .getState()
+        .groups[n.id].tabs.map((t) => t.tool)
+        .join(""),
+    );
+  // c split out of the first group lands next to it: a, c, b.
+  expect(order()).toEqual(["a", "c", "b"]);
+  const ids = (dock.getState().layout.root as { children: { id: string }[] }).children.map(
+    (n) => n.id,
+  );
+  dock.moveGroup(ids[2], ids[0], "right");
+  expect(order()).toEqual(["a", "b", "c"]);
+  dock.moveGroup(ids[2], ids[0], "center");
+  expect(order()).toEqual(["ab", "c"]);
+});

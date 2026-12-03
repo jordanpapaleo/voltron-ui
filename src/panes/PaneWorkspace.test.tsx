@@ -154,12 +154,11 @@ describe("operations", () => {
     expect(layout.getState().activeId).toBe("p1");
   });
 
-  it("highlights the active pane only when there are several", async () => {
+  it("does not highlight the active pane", async () => {
     setup();
-    expect(pane("a")).toHaveAttribute("data-active", "false");
     await userEvent.click(action("a", "Split right"));
-    expect(pane("p1")).toHaveAttribute("data-active", "true");
-    expect(pane("a")).toHaveAttribute("data-active", "false");
+    expect(pane("p1")).not.toHaveAttribute("data-active");
+    expect(pane("a")).not.toHaveAttribute("data-active");
   });
 });
 

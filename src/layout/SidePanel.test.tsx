@@ -145,3 +145,81 @@ it("keepMounted hides the closed or narrow panel without unmounting its content"
   act(() => setWidth(1200));
   expect(screen.getByRole("textbox", { name: "Tool" })).toBe(tool);
 });
+
+it("has no fixed maximum: it can grow until the main area would drop below 320px", () => {
+  renderPanel({ bounds: { min: 200, max: Number.POSITIVE_INFINITY } });
+  expect(screen.getByRole("separator", { name: "Resize left panel" })).toHaveAttribute(
+    "aria-valuemax",
+    String(1440 - 320),
+  );
+});
+
+it("leaves room for the other side panel when working out its maximum", () => {
+  render(
+    <AppFrame collapseBelow={900}>
+      <AppFrame.Body>
+        <SidePanel
+          side="left"
+          open
+          width={264}
+          bounds={{ min: 200, max: Number.POSITIVE_INFINITY }}
+          onResize={() => {}}
+        >
+          left
+        </SidePanel>
+        <Main>main</Main>
+        <SidePanel
+          side="right"
+          open
+          width={500}
+          bounds={{ min: 360, max: Number.POSITIVE_INFINITY }}
+          onResize={() => {}}
+        >
+          right
+        </SidePanel>
+      </AppFrame.Body>
+    </AppFrame>,
+  );
+  expect(screen.getByRole("separator", { name: "Resize left panel" })).toHaveAttribute(
+    "aria-valuemax",
+    String(1440 - 320 - 500 - 4),
+  );
+  expect(screen.getByRole("separator", { name: "Resize right panel" })).toHaveAttribute(
+    "aria-valuemax",
+    String(1440 - 320 - 264 - 4),
+  );
+});
+
+it("settles when both side panels want more room than the window has", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+  render(
+    <AppFrame collapseBelow={800}>
+      <AppFrame.Body>
+        <SidePanel
+          side="left"
+          open
+          width={300}
+          bounds={{ min: 200, max: Number.POSITIVE_INFINITY }}
+          onResize={() => {}}
+        >
+          left
+        </SidePanel>
+        <Main>main</Main>
+        <SidePanel
+          side="right"
+          open
+          width={500}
+          bounds={{ min: 360, max: Number.POSITIVE_INFINITY }}
+          onResize={() => {}}
+        >
+          right
+        </SidePanel>
+      </AppFrame.Body>
+    </AppFrame>,
+  );
+  const left = Number.parseFloat(document.getElementById("vt-panel-left")?.style.width ?? "");
+  const right = Number.parseFloat(document.getElementById("vt-panel-right")?.style.width ?? "");
+  expect(left + right + 8).toBeLessThanOrEqual(900 - 320 + 200);
+  expect(left).toBeGreaterThanOrEqual(200);
+  expect(right).toBeGreaterThanOrEqual(360);
+});

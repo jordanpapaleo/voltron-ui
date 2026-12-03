@@ -1,6 +1,7 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 
 export type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   /** Accessible name; also the tooltip unless `title` is given. */
   label: string;
   /** md = 30px (toolbar), sm = 24px (inline in rows and headings). */

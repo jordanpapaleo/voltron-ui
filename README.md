@@ -94,6 +94,25 @@ export const appPanes = createPaneLayout({ storageKey: "myapp.panes", initial: s
 - **Dividers:** resize by dragging, or with the arrow keys (2% per step).
 - **Model:** the pure functions (`splitPane`, `closePane`, `movePane`, `resizeSplit`, `toggleMaximize`, `computeRects`, `validatePaneLayout`) are exported for tests and custom stores.
 
+## Dock (tabbed pane workspace)
+
+A region (the right panel first, then the left and center) is a `Dock`: a pane layout whose panes are **tab groups**. Each group has a tab strip, a **+** menu of the app's tools, and the pane actions. Split right and Split down move the current tab into a new group on that side.
+
+```tsx
+export const rightDock = createDock({ storageKey: "myapp.dock.right", initial: emptyDock("main") });
+const TOOLS = [{ id: "chat", label: "Chat", multiple: true }, { id: "changes", label: "Changes" }];
+
+<Dock dock={rightDock} tools={TOOLS}>
+  {(tab) => <Dock.Tab title="Chat" badge={3}>{/* content for tab.tool / tab.data */}</Dock.Tab>}
+</Dock>
+```
+
+- **Opening tools:** "+" opens a tool as a new tab. A tool without `multiple` that is already open gets focused instead, and `dock.openTool(tool)` does the same for deep links.
+- **Rearranging:** drag a tab onto another group's tab strip or center to move it there, or onto a group's edge to split there. Drag a group by its ⠿ grip onto another group's edge to place it on that side, or onto its center to merge its tabs into that group.
+- **Drop targets:** the center zone is the middle half of a group, the gutters between groups count as the nearest group, and nothing is disabled. Dropping onto the group you're dragging from is allowed and changes nothing.
+- **Emptied groups** close, except the last group, which shows an empty state with "+".
+- **Tab content stays mounted** through activate, move, split and expand.
+
 ## Settings
 
 Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right.

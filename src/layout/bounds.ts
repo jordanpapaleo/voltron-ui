@@ -7,10 +7,13 @@ export interface Bounds {
   initial: number;
 }
 
-/** Forge's panel sizes: the suite default. Apps may pass their own. */
+/**
+ * Forge's panel sizes: the suite default. No fixed maximum: a side panel grows
+ * until the main area would drop below MAIN_MIN_WIDTH (see SidePanel).
+ */
 export const DEFAULT_BOUNDS: Record<Side, Bounds> = {
-  left: { min: 200, max: 420, initial: 264 },
-  right: { min: 360, max: 820, initial: 500 },
+  left: { min: 200, max: Number.POSITIVE_INFINITY, initial: 264 },
+  right: { min: 360, max: Number.POSITIVE_INFINITY, initial: 500 },
 };
 
 /** Clamps a width to its bounds; anything that isn't a finite number becomes `initial`. */

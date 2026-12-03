@@ -8,3 +8,23 @@ it("puts every rule in the components layer so app utilities can override it", (
   expect(css.startsWith("@layer components {")).toBe(true);
   expect(css.endsWith("}")).toBe(true);
 });
+
+it("has no active-pane highlight", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  expect(css).not.toContain("data-active");
+});
+
+it("shows a closed hand everywhere while dragging, and an open hand on grips", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  expect(css).toMatch(/\.vt-dragging,\s*\.vt-dragging \*\s*\{\s*cursor: grabbing !important;/);
+  expect(css).toMatch(/\.vt-dock-grip:not\(:disabled\)\s*\{\s*cursor: grab;/);
+  expect(css).toMatch(/\.vt-dock-grip:not\(:disabled\):active\s*\{\s*cursor: grabbing;/);
+});
+
+it("pane dividers hover like side-panel separators: a thin neutral line, not a primary fill", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  const divider = css.slice(css.indexOf(".vt-pane-divider"), css.indexOf(".vt-pane-drop"));
+  expect(divider).not.toContain("--color-primary");
+  expect(divider).toContain("var(--color-base-content) 18%");
+  expect(divider).toContain("::after");
+});

@@ -42,7 +42,6 @@ export function Pane({
   return (
     <section
       aria-label={title}
-      data-active={pane.active && pane.several}
       className={`vt-pane flex h-full min-h-0 min-w-0 flex-col ${className}`}
       onPointerDownCapture={pane.activate}
       onFocusCapture={pane.activate}

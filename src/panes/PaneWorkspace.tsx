@@ -31,7 +31,6 @@ export function PaneWorkspace({ layout, children, onSplit, className = "" }: Pan
 
   const contextFor = (id: string): PaneContextValue => ({
     id,
-    active: state.activeId === id,
     several,
     maximized: state.maximizedId === id,
     canSplit: !!onSplit,

@@ -14,6 +14,8 @@ describe("dropEdge", () => {
     [50, 5, "top"],
     [50, 95, "bottom"],
     [10, 20, "left"],
+    [30, 30, "center"],
+    [70, 72, "center"],
   ])("(%i, %i) is %s", (x, y, edge) => {
     expect(dropEdge(box, x, y)).toBe(edge);
   });

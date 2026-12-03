@@ -1,9 +1,13 @@
 // A resizable side panel. Controlled: the app owns open/width (often through
 // `usePanelLayout`). A drag previews locally and reports once via `onResize`.
-import { type ReactNode, useState } from "react";
-import { useFrameNarrow } from "./AppFrame";
+import { type ReactNode, useLayoutEffect, useState } from "react";
+import { MAIN_MIN_WIDTH, useFrame } from "./AppFrame";
 import type { Side } from "./bounds";
 import { PanelSeparator } from "./PanelSeparator";
+
+const SEPARATOR_WIDTH = 4;
+/** The icon rail's width (IconRail). */
+const RAIL_WIDTH = 52;
 
 export interface SidePanelProps {
   side: Side;
@@ -36,18 +40,31 @@ export function SidePanel({
   className = "",
   children,
 }: SidePanelProps) {
-  const narrow = useFrameNarrow();
+  const { narrow, width: windowWidth, occupied, report } = useFrame();
   const [preview, setPreview] = useState<number | null>(null);
   const visible = open && !narrow;
-  const shown = preview ?? width;
+  // No fixed maximum: grow until the main area would drop below MAIN_MIN_WIDTH.
+  // Each side reports the room it *wants* (not its clamped width), so the two
+  // sides never feed back into each other; together they still fit.
+  const other = occupied[side === "left" ? "right" : "left"];
+  const max = Math.max(bounds.min, Math.min(bounds.max, windowWidth - MAIN_MIN_WIDTH - other));
+  const wanted = preview ?? width;
+  const shown = Math.min(wanted, max);
+  const fixed = bounds.min === bounds.max;
+  const hasRail = !visible && collapsed != null;
+  const taken = visible ? wanted + (fixed ? 0 : SEPARATOR_WIDTH) : hasRail ? RAIL_WIDTH : 0;
+  useLayoutEffect(() => {
+    report(side, taken);
+  }, [report, side, taken]);
+  useLayoutEffect(() => () => report(side, 0), [report, side]);
   // The rail shows whenever the panel doesn't (closed or narrow): navigation stays reachable.
   const rail = visible ? null : (collapsed ?? null);
   const separator =
-    visible && bounds.min !== bounds.max ? (
+    visible && !fixed ? (
       <PanelSeparator
         label={label}
         width={shown}
-        bounds={bounds}
+        bounds={{ min: bounds.min, max }}
         direction={side === "left" ? 1 : -1}
         onPreview={setPreview}
         onCommit={onResize}

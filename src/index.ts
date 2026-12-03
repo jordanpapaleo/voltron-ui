@@ -6,7 +6,40 @@ export { PanelIcon, SettingsIcon } from "./chrome/icons";
 export { Nav } from "./chrome/Nav";
 export { PanelToggle, type PanelToggleProps } from "./chrome/PanelToggle";
 export { SettingsButton } from "./chrome/SettingsButton";
+export {
+  STATUS_TONES,
+  StatusDot,
+  StatusPill,
+  type StatusPillProps,
+  type StatusTone,
+} from "./chrome/StatusPill";
 export { Toolbar } from "./chrome/Toolbar";
+export { Dock, type DockProps, type DockTabProps, type DockTool } from "./dock/Dock";
+export {
+  createDock,
+  type DockOptions,
+  type DockStore,
+  newDockId,
+  type ToolRef,
+  useDock,
+} from "./dock/dock-store";
+export {
+  activateTab,
+  closeGroup,
+  closeTab,
+  type DockGroup,
+  type DockState,
+  type DockTab,
+  emptyDock,
+  findTab,
+  groupIds,
+  mergeGroup,
+  moveTab,
+  openTab,
+  type SplitEdge,
+  splitTab,
+  validateDock,
+} from "./dock/model";
 export { AppFrame, useFrameNarrow } from "./layout/AppFrame";
 export { type Bounds, clampWidth, DEFAULT_BOUNDS, type Side } from "./layout/bounds";
 export { Main } from "./layout/Main";

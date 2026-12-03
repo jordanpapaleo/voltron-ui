@@ -3,8 +3,11 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AppFrame,
+  createDock,
   createPaneLayout,
   createPanelLayout,
+  Dock,
+  emptyDock,
   IconButton,
   IconRail,
   Main,
@@ -72,19 +75,33 @@ function PanesDemo() {
   );
 }
 
-function Dot() {
-  return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
+const rightDock = createDock({ storageKey: "demo.dock.right", initial: emptyDock("main") });
+const DOCK_TOOLS = [
+  { id: "chat", label: "Chat", multiple: true },
+  { id: "terminal", label: "Terminal", multiple: true, shortcut: "⌘T" },
+  { id: "changes", label: "Changes" },
+  { id: "pr", label: "Pull request", disabled: "not connected" },
+];
+
+/** The right panel as a Dock: "+" opens tools as tabs; split, move and expand groups. */
+function RightDock() {
+  return (
+    <Dock dock={rightDock} tools={DOCK_TOOLS}>
+      {(tab) => (
+        <Dock.Tab title={DOCK_TOOLS.find((t) => t.id === tab.tool)?.label ?? tab.tool}>
+          <textarea
+            aria-label={`${tab.tool} ${tab.id}`}
+            placeholder={`${tab.tool}: type here; this survives moves and splits`}
+            className="h-full w-full resize-none bg-transparent p-3 text-sm outline-none"
+          />
+        </Dock.Tab>
+      )}
+    </Dock>
+  );
 }
 
-function Placeholder({ label }: { label: string }) {
-  return (
-    <aside
-      aria-label={label}
-      className="flex h-full items-center justify-center text-sm opacity-60"
-    >
-      Nothing here yet
-    </aside>
-  );
+function Dot() {
+  return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
 }
 
 function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
@@ -186,7 +203,9 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
           )}
         </Main>
         <SidePanel {...layout.panel("right")}>
-          <Placeholder label={app === "Compass" ? "Chat" : "Side panel"} />
+          <div className="flex h-full min-h-0 flex-col p-1">
+            <RightDock />
+          </div>
         </SidePanel>
       </AppFrame.Body>
     </AppFrame>
