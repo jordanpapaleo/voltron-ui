@@ -37,6 +37,7 @@ export {
   moveTab,
   openTab,
   type SplitEdge,
+  setTabData,
   splitTab,
   validateDock,
 } from "./dock/model";
@@ -98,3 +99,10 @@ export {
 } from "./settings/SettingsDialog";
 export { ThemePicker } from "./settings/ThemePicker";
 export { applyTheme, findTheme, injectThemeStyles, THEMES, type Theme } from "./settings/themes";
+export {
+  type Region,
+  type ToolConfig,
+  type ToolContext,
+  type ToolDefinition,
+  toolsFor,
+} from "./tools/tool";

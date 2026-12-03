@@ -9,6 +9,7 @@ import {
   mergeGroup,
   moveTab,
   openTab,
+  setTabData,
   splitTab,
   validateDock,
 } from "./model";
@@ -252,5 +253,13 @@ describe("mergeGroup", () => {
     expect(mergeGroup(s, "g1", "g1")).toBe(s);
     expect(mergeGroup(s, "nope", "g1")).toBe(s);
     expect(mergeGroup(s, "g1", "nope")).toBe(s);
+  });
+});
+
+describe("setTabData", () => {
+  it("replaces a tab's app data", () => {
+    const s = setTabData(three(), "b", { sessionId: "x" });
+    expect(s.groups.g1.tabs[1]).toEqual({ id: "b", tool: "terminal", data: { sessionId: "x" } });
+    expect(setTabData(s, "nope", 1)).toBe(s);
   });
 });

@@ -15,6 +15,7 @@ import { CloseIcon, CollapseIcon, ExpandIcon, SplitDownIcon, SplitRightIcon } fr
 import { computeRects, type Rect } from "../panes/model";
 import { PaneDivider } from "../panes/PaneDivider";
 import { usePaneDrag } from "../panes/use-pane-drag";
+import type { ToolDefinition } from "../tools/tool";
 import { type DockStore, useDock } from "./dock-store";
 import type { DockState, DockTab } from "./model";
 import { ToolMenu, type ToolMenuItem } from "./ToolMenu";
@@ -23,6 +24,9 @@ import { type TabDrop, useTabDrag } from "./use-tab-drag";
 export interface DockTool extends ToolMenuItem {
   /** Allow several tabs of this tool; otherwise opening it again focuses its tab. */
   multiple?: boolean;
+  /** A reusable tool draws its own tabs (see ToolDefinition); otherwise the Dock's children do. */
+  render?: ToolDefinition["render"];
+  onClose?: ToolDefinition["onClose"];
 }
 
 export interface DockTabProps {
@@ -44,8 +48,10 @@ function Tab(_props: DockTabProps): null {
 
 export interface DockProps {
   dock: DockStore;
-  tools: DockTool[];
-  children: (tab: DockTab) => ReactElement<DockTabProps>;
+  /** The tools "+" offers: app tools, or reusable ToolDefinitions that render their own tabs. */
+  tools: (DockTool | ToolDefinition)[];
+  /** Draws tabs of tools without their own `render`. */
+  children?: (tab: DockTab) => ReactElement<DockTabProps>;
   /** Shown in an empty group. */
   emptyState?: ReactNode;
   /** Extra buttons in every group header, before "+". */
@@ -101,12 +107,30 @@ export function Dock({
     else dock.splitTab(tabId, drop.edge, drop.groupId);
   });
 
-  // Every tab's strip entry and content, rendered once.
+  const toolById = new Map<string, DockTool>(tools.map((t) => [t.id, t]));
+  // Every tab's strip entry and content, rendered once (by its tool, or the Dock's children).
   const views = new Map<string, DockTabProps>();
   for (const group of Object.values(state.groups)) {
-    for (const tab of group.tabs) views.set(tab.id, readTab(children(tab)));
+    for (const tab of group.tabs) {
+      const tool = toolById.get(tab.tool);
+      const element = tool?.render
+        ? tool.render(tab, { setData: (data) => dock.setTabData(tab.id, data) })
+        : (children?.(tab) ?? null);
+      views.set(tab.id, readTab(element));
+    }
   }
-  const toolById = new Map(tools.map((t) => [t.id, t]));
+  // Closing tabs tells their tools (e.g. a terminal ends its session).
+  const closeTab = (tabId: string) => {
+    const found = Object.values(state.groups)
+      .flatMap((g) => g.tabs)
+      .find((t) => t.id === tabId);
+    if (found) toolById.get(found.tool)?.onClose?.(found);
+    dock.closeTab(tabId);
+  };
+  const closeGroup = (groupId: string) => {
+    for (const tab of state.groups[groupId]?.tabs ?? []) toolById.get(tab.tool)?.onClose?.(tab);
+    dock.closeGroup(groupId);
+  };
   const pick = (groupId: string) => (toolId: string) => {
     const tool = toolById.get(toolId);
     if (tool && !tool.disabled) dock.openTool(tool, { groupId });
@@ -126,6 +150,8 @@ export function Dock({
           views={views}
           tools={tools}
           onPick={pick(id)}
+          onCloseTab={closeTab}
+          onCloseGroup={closeGroup}
           emptyState={emptyState}
           headerActions={headerActions}
           dragTarget={drag.dragging?.drop?.groupId === id ? drag.dragging.drop : null}
@@ -203,6 +229,8 @@ function GroupFrame({
   groupDropEdge,
   onTabPointerDown,
   onGripPointerDown,
+  onCloseTab,
+  onCloseGroup,
 }: {
   id: string;
   state: DockState;
@@ -219,6 +247,8 @@ function GroupFrame({
   groupDropEdge: string | null;
   onTabPointerDown: (tabId: string, event: React.PointerEvent<HTMLElement>) => void;
   onGripPointerDown: (event: React.PointerEvent<HTMLElement>) => void;
+  onCloseTab: (tabId: string) => void;
+  onCloseGroup: (groupId: string) => void;
 }) {
   const group = state.groups[id];
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -302,7 +332,7 @@ function GroupFrame({
                     size="sm"
                     label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
                     className="vt-dock-tab-close"
-                    onClick={() => dock.closeTab(tab.id)}
+                    onClick={() => onCloseTab(tab.id)}
                   >
                     <CloseIcon />
                   </IconButton>
@@ -340,7 +370,7 @@ function GroupFrame({
             size="sm"
             label="Close group"
             disabled={!several && group.tabs.length === 0}
-            onClick={() => dock.closeGroup(id)}
+            onClick={() => onCloseGroup(id)}
           >
             <CloseIcon />
           </IconButton>

@@ -27,6 +27,14 @@
     "./vite": {
       "types": "./vite-plugin.d.ts",
       "import": "./vite-plugin.js"
+    },
+    "./terminal": {
+      "types": "./dist/terminal/index.d.ts",
+      "import": "./dist/terminal.js"
+    },
+    "./terminal/tauri": {
+      "types": "./dist/terminal/tauri.d.ts",
+      "import": "./dist/terminal-tauri.js"
     }
   },
   "scripts": {
@@ -41,11 +49,13 @@
   },
   "peerDependencies": {
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@tauri-apps/api": "^2.0.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.14",
     "@tailwindcss/vite": "4.2.1",
+    "@tauri-apps/api": "2.13.0",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.13",
@@ -61,5 +71,14 @@
     "typescript": "5.8.3",
     "vite": "7.3.8",
     "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tauri-apps/api": {
+      "optional": true
+    }
   }
 }

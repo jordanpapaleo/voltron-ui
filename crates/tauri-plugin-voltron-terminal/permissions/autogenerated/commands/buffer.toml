@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-buffer"
+description = "Enables the buffer command without any pre-configured scope."
+commands.allow = ["buffer"]
+
+[[permission]]
+identifier = "deny-buffer"
+description = "Denies the buffer command without any pre-configured scope."
+commands.deny = ["buffer"]

@@ -1,0 +1,12 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Allows the Voltron terminal: open, write, resize, close, list and buffer sessions."
+permissions = [
+  "allow-open",
+  "allow-write",
+  "allow-resize",
+  "allow-close",
+  "allow-list",
+  "allow-buffer",
+]

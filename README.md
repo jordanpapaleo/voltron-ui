@@ -113,6 +113,34 @@ const TOOLS = [{ id: "chat", label: "Chat", multiple: true }, { id: "changes", l
 - **Emptied groups** close, except the last group, which shows an empty state with "+".
 - **Tab content stays mounted** through activate, move, split and expand.
 
+## Tools (reusable blocks) and the Terminal
+
+A tool is defined once (`ToolDefinition`: id, label, icon, `multiple`, `render(tab, context)` that returns a `<Dock.Tab>`, and an optional `onClose`). Each app lists the tools it allows in each region:
+
+```tsx
+import { Dock, toolsFor, type ToolConfig } from "@jordanpapaleo/voltron-ui";
+import { terminalTool } from "@jordanpapaleo/voltron-ui/terminal";
+import { tauriTerminalBackend } from "@jordanpapaleo/voltron-ui/terminal/tauri";
+
+const TOOLS = [terminalTool({ backend: tauriTerminalBackend(), scope: "myapp", cwd: "/project" })];
+const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
+
+<Dock dock={rightDock} tools={toolsFor("right", TOOLS, CONFIG)} />
+```
+
+**Terminal:**
+- **Sessions:** each tab is a shell session (or a fixed `command`, e.g. a dev server). Sessions keep running while tabs are hidden or moved, reattach after a remount, and start fresh after an app restart. Closing the tab ends the session.
+- **Engine:** the Rust plugin in `crates/tauri-plugin-voltron-terminal`.
+  1. Add the crate: by path while linked, by git tag at release.
+  2. Register it with `.plugin(tauri_plugin_voltron_terminal::init())`.
+  3. Grant `voltron-terminal:default` in the window's capability.
+- **Entry points:** `@jordanpapaleo/voltron-ui/terminal` (xterm) and `/terminal/tauri` (Tauri) are separate, so the core import never pulls them in.
+
+**Testing an app** that links Voltron:
+- Add `@tauri-apps/api` to `resolve.dedupe`.
+- Inline the library in Vitest: `test.server.deps.inline: [/voltron-ui\/dist/]`.
+- Stub `matchMedia` and `ResizeObserver` for xterm.
+
 ## Settings
 
 Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right.

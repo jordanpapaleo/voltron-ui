@@ -13,6 +13,7 @@ import {
   moveTab,
   openTab,
   type SplitEdge,
+  setTabData,
   splitTab,
   validateDock,
 } from "./model";
@@ -37,6 +38,8 @@ export interface DockStore {
   openTab(tab: DockTab, groupId?: string): void;
   activateTab(tabId: string): void;
   closeTab(tabId: string): void;
+  /** Replaces a tab's app data (saved with the dock). */
+  setTabData(tabId: string, data: unknown): void;
   moveTab(tabId: string, groupId: string, index?: number): void;
   splitTab(tabId: string, edge: SplitEdge, targetGroupId?: string): void;
   closeGroup(groupId: string): void;
@@ -102,6 +105,7 @@ export function createDock(options: DockOptions): DockStore {
     openTab: (tab, groupId) => apply(openTab(state, tab, groupId)),
     activateTab: (tabId) => apply(activateTab(state, tabId)),
     closeTab: (tabId) => apply(closeTab(state, tabId)),
+    setTabData: (tabId, data) => apply(setTabData(state, tabId, data)),
     moveTab: (tabId, groupId, index) => apply(moveTab(state, tabId, groupId, index)),
     splitTab: (tabId, edge, targetGroupId) =>
       apply(splitTab(state, tabId, edge, newDockId("group"), targetGroupId)),

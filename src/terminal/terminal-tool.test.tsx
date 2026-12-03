@@ -1,0 +1,225 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Dock } from "../dock/Dock";
+import { createDock } from "../dock/dock-store";
+import { emptyDock } from "../dock/model";
+import type { TerminalBackend } from "./backend";
+import { terminalTool } from "./terminal-tool";
+
+const { terms, FakeTerminal } = vi.hoisted(() => {
+  const terms: { writes: string[]; onDataCb: (d: string) => void; disposed: boolean }[] = [];
+  class FakeTerminal {
+    writes: string[] = [];
+    onDataCb: (d: string) => void = () => {};
+    disposed = false;
+    cols = 80;
+    rows = 24;
+    constructor() {
+      terms.push(this);
+    }
+    loadAddon() {}
+    open() {}
+    write(d: string) {
+      this.writes.push(d);
+    }
+    onData(cb: (d: string) => void) {
+      this.onDataCb = cb;
+      return { dispose() {} };
+    }
+    dispose() {
+      this.disposed = true;
+    }
+  }
+  return { terms, FakeTerminal };
+});
+vi.mock("@xterm/xterm", () => ({ Terminal: FakeTerminal }));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+
+function fakeBackend() {
+  const outputs = new Map<string, (d: string) => void>();
+  let exit: (id: string, code: number | null) => void = () => {};
+  let next = 0;
+  const live = new Set<string>();
+  const backend: TerminalBackend & { emit(id: string, d: string): void; end(id: string): void } = {
+    open: vi.fn(async () => {
+      const id = `s${++next}`;
+      live.add(id);
+      return { id, title: "zsh" };
+    }),
+    write: vi.fn(async () => {}),
+    resize: vi.fn(async () => {}),
+    close: vi.fn(async (id: string) => {
+      live.delete(id);
+    }),
+    buffer: vi.fn(async (id: string) => (id === "s1" ? "earlier output" : "")),
+    exists: vi.fn(async (id: string) => live.has(id)),
+    onOutput: (id, cb) => {
+      outputs.set(id, cb);
+      return () => outputs.delete(id);
+    },
+    onExit: (cb) => {
+      exit = cb;
+      return () => {};
+    },
+    emit: (id, d) => outputs.get(id)?.(d),
+    end: (id) => exit(id, 0),
+  };
+  return backend;
+}
+
+beforeEach(() => {
+  terms.length = 0;
+  localStorage.clear();
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+function setup(backend = fakeBackend()) {
+  const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+  const tool = terminalTool({ backend, scope: "app", cwd: "/work" });
+  const view = render(<Dock dock={dock} tools={[tool]} />);
+  return { dock, backend, tool, ...view };
+}
+
+it("is a multi-instance tool named Terminal", () => {
+  const tool = terminalTool({ backend: fakeBackend(), scope: "app" });
+  expect(tool).toMatchObject({ id: "terminal", label: "Terminal", multiple: true });
+});
+
+it("opens a shell session for a new tab, remembers it, and streams both ways", async () => {
+  const { dock, backend } = setup();
+  await userEvent.click(screen.getByRole("button", { name: "Add tool" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+  await waitFor(() => expect(backend.open).toHaveBeenCalledWith({ scope: "app", cwd: "/work" }));
+  await waitFor(() =>
+    expect(dock.getState().groups.main.tabs[0].data).toEqual({ sessionId: "s1", title: "zsh" }),
+  );
+  expect(screen.getByRole("tab", { name: "zsh" })).toBeInTheDocument();
+  await waitFor(() => expect(terms.at(-1)?.writes).toContain("earlier output"));
+  act(() => backend.emit("s1", "live!"));
+  expect(terms.at(-1)?.writes).toContain("live!");
+  act(() => terms.at(-1)?.onDataCb("ls\r"));
+  expect(backend.write).toHaveBeenCalledWith("s1", "ls\r");
+});
+
+it("each new tab gets its own session", async () => {
+  const { dock, backend } = setup();
+  act(() => {
+    dock.openTool({ id: "terminal", multiple: true });
+    dock.openTool({ id: "terminal", multiple: true });
+  });
+  await waitFor(() => expect(backend.open).toHaveBeenCalledTimes(2));
+});
+
+it("reattaches to a live session after a remount instead of opening another", async () => {
+  const backend = fakeBackend();
+  const first = setup(backend);
+  act(() => {
+    first.dock.openTool({ id: "terminal", multiple: true });
+  });
+  await waitFor(() => expect(backend.open).toHaveBeenCalledTimes(1));
+  first.unmount();
+  const again = createDock({ storageKey: "term", initial: emptyDock("main") });
+  render(<Dock dock={again} tools={[terminalTool({ backend, scope: "app" })]} />);
+  await waitFor(() => expect(backend.exists).toHaveBeenCalledWith("s1", "app"));
+  expect(backend.open).toHaveBeenCalledTimes(1);
+});
+
+it("starts a fresh shell when the saved session is gone (app restarted)", async () => {
+  const backend = fakeBackend();
+  localStorage.setItem(
+    "term",
+    JSON.stringify({
+      layout: { root: { type: "pane", id: "main" }, activeId: "main", maximizedId: null },
+      groups: {
+        main: {
+          tabs: [{ id: "t1", tool: "terminal", data: { sessionId: "old" } }],
+          activeTabId: "t1",
+        },
+      },
+    }),
+  );
+  const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+  render(<Dock dock={dock} tools={[terminalTool({ backend, scope: "app" })]} />);
+  await waitFor(() => expect(backend.open).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(dock.getState().groups.main.tabs[0].data).toMatchObject({ sessionId: "s1" }),
+  );
+});
+
+it("says when the shell exits and can restart it", async () => {
+  const { dock, backend } = setup();
+  act(() => {
+    dock.openTool({ id: "terminal", multiple: true });
+  });
+  await waitFor(() =>
+    expect(dock.getState().groups.main.tabs[0].data).toMatchObject({ sessionId: "s1" }),
+  );
+  act(() => backend.end("s1"));
+  expect(await screen.findByText("Process exited")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Restart" }));
+  await waitFor(() =>
+    expect(dock.getState().groups.main.tabs[0].data).toMatchObject({ sessionId: "s2" }),
+  );
+  expect(screen.queryByText("Process exited")).not.toBeInTheDocument();
+});
+
+it("closing the tab ends its session", async () => {
+  const { dock, backend } = setup();
+  act(() => {
+    dock.openTool({ id: "terminal", multiple: true });
+  });
+  await waitFor(() =>
+    expect(dock.getState().groups.main.tabs[0].data).toMatchObject({ sessionId: "s1" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Close zsh" }));
+  expect(backend.close).toHaveBeenCalledWith("s1");
+});
+
+it("can run a command instead of a shell, titled after the command", async () => {
+  const { dock, backend } = setup();
+  act(() => {
+    dock.openTool({ id: "terminal", multiple: true }, { data: { command: "npm run dev" } });
+  });
+  await waitFor(() =>
+    expect(backend.open).toHaveBeenCalledWith({
+      scope: "app",
+      cwd: "/work",
+      command: "npm run dev",
+    }),
+  );
+});
+
+it("can be a fixed-command tool with its own id (e.g. a dev server), single-instance", async () => {
+  const backend = fakeBackend();
+  const dev = terminalTool({
+    backend,
+    scope: "w1",
+    cwd: "/code",
+    id: "dev",
+    label: "Dev server",
+    command: "npm run dev",
+    multiple: false,
+  });
+  expect(dev).toMatchObject({ id: "dev", label: "Dev server", multiple: false });
+  const dock = createDock({ storageKey: "dev", initial: emptyDock("main") });
+  render(<Dock dock={dock} tools={[dev]} />);
+  act(() => {
+    dock.openTool(dev);
+  });
+  await waitFor(() =>
+    expect(backend.open).toHaveBeenCalledWith({
+      scope: "w1",
+      cwd: "/code",
+      command: "npm run dev",
+    }),
+  );
+  expect(screen.getByRole("tab", { name: "zsh" })).toBeInTheDocument();
+});

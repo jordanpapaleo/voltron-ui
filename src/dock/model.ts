@@ -153,6 +153,15 @@ export function splitTab(
   return sourceId === targetId ? next : dropIfEmpty(next, sourceId);
 }
 
+/** Replaces a tab's app data (e.g. the terminal session it shows). */
+export function setTabData(state: DockState, tabId: string, data: unknown): DockState {
+  const groupId = groupOf(state, tabId);
+  if (!groupId) return state;
+  const group = state.groups[groupId];
+  const tabs = group.tabs.map((t) => (t.id === tabId ? { ...t, data } : t));
+  return withGroup(state, groupId, { ...group, tabs });
+}
+
 /** Moves every tab of `sourceId` into `targetId` (its active tab stays active) and removes the source. */
 export function mergeGroup(state: DockState, sourceId: string, targetId: string): DockState {
   const source = state.groups[sourceId];
