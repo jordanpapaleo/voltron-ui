@@ -57,3 +57,11 @@ export {
   type PaneLayoutOptions,
   usePaneLayout,
 } from "./panes/pane-layout";
+export { SettingRange, SettingSelect, SettingToggle } from "./settings/controls";
+export {
+  SettingsDialog,
+  type SettingsDialogProps,
+  type SettingsSectionProps,
+} from "./settings/SettingsDialog";
+export { ThemePicker } from "./settings/ThemePicker";
+export { applyTheme, findTheme, injectThemeStyles, THEMES, type Theme } from "./settings/themes";

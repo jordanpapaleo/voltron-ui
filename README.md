@@ -94,6 +94,24 @@ export const appPanes = createPaneLayout({ storageKey: "myapp.panes", initial: s
 - **Dividers:** resize by dragging, or with the arrow keys (2% per step).
 - **Model:** the pure functions (`splitPane`, `closePane`, `movePane`, `resizeSplit`, `toggleMaximize`, `computeRects`, `validatePaneLayout`) are exported for tests and custom stores.
 
+## Settings
+
+Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right.
+
+```tsx
+<SettingsDialog onClose={close} defaultSection="themes">
+  <SettingsDialog.Section id="typography" label="Typography" icon={…}>
+    <SettingRange label="Text size" value={size} min={12} max={20} onChange={setSize} />
+    <SettingSelect label="Font" value={font} options={["SF Mono", "Menlo"]} onChange={setFont} />
+  </SettingsDialog.Section>
+  <SettingsDialog.Section id="themes" label="Themes">
+    <ThemePicker value={themeId} onChange={setTheme} />
+  </SettingsDialog.Section>
+</SettingsDialog>
+```
+
+The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) is shared, so a theme looks the same in every app. Each app still decides where its choice is saved.
+
 ## What's in the box
 
 | Export | What it does |
