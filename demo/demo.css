@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@import "../src/styles.css";
+@plugin "daisyui" {
+  themes: light, dark;
+}
+@source "../src";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}

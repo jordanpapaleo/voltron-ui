@@ -1,0 +1,72 @@
+/* Voltron UI component styles. Uses daisyUI theme variables only. */
+/* In the components layer, so app utility classes (h-6, w-6, …) can override. */
+@layer components {
+  .vt-separator {
+    background: color-mix(in srgb, var(--color-base-content) 6%, transparent);
+    transition: background-color 160ms ease;
+  }
+  .vt-separator:hover,
+  .vt-separator:focus-visible {
+    background: color-mix(in srgb, var(--color-base-content) 18%, transparent);
+    outline: none;
+  }
+
+  .vt-border {
+    border-color: color-mix(in srgb, var(--color-base-content) 10%, transparent);
+  }
+
+  .vt-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.75;
+  }
+  .vt-icon-button-sm {
+    width: 24px;
+    height: 24px;
+  }
+  .vt-icon-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-base-content) 8%, transparent);
+    opacity: 1;
+  }
+  .vt-icon-button[aria-pressed="true"] {
+    opacity: 1;
+  }
+  .vt-icon-button:disabled {
+    opacity: 0.35;
+  }
+
+  .vt-nav-row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
+    text-align: left;
+    font-size: 13px;
+    color: inherit;
+  }
+  .vt-nav-row:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-base-content) 6%, transparent);
+  }
+  .vt-nav-row[aria-current="page"] {
+    background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  }
+  .vt-nav-row:disabled {
+    opacity: 0.5;
+  }
+
+  .vt-icon-button:focus-visible,
+  .vt-nav-row:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+}

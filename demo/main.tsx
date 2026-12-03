@@ -1,0 +1,172 @@
+// The four app shapes, composed from the same parts. Run with `npm run dev`.
+import { StrictMode, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  AppFrame,
+  createPanelLayout,
+  IconButton,
+  IconRail,
+  Main,
+  Nav,
+  PanelSeparator,
+  PanelToggle,
+  SidePanel,
+  Toolbar,
+  usePanelLayout,
+} from "../src";
+import "./demo.css";
+
+type App = "Forge" | "Helm" | "Judgement" | "Compass";
+const APPS: App[] = ["Forge", "Helm", "Judgement", "Compass"];
+
+const layouts = {
+  Forge: createPanelLayout({ storageKey: "demo.forge", left: {}, right: {} }),
+  Helm: createPanelLayout({
+    storageKey: "demo.helm",
+    left: { bounds: { min: 180, max: 360, initial: 220 } },
+    right: { bounds: { min: 240, max: 600, initial: 320 }, open: false },
+  }),
+  Judgement: createPanelLayout({
+    storageKey: "demo.judgement",
+    left: { bounds: { min: 180, max: 360, initial: 220 } },
+    right: { open: false },
+  }),
+  Compass: createPanelLayout({
+    storageKey: "demo.compass",
+    left: {},
+    right: { bounds: { initial: 400 }, open: false },
+  }),
+};
+
+function Dot() {
+  return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
+}
+
+function Placeholder({ label }: { label: string }) {
+  return (
+    <aside
+      aria-label={label}
+      className="flex h-full items-center justify-center text-sm opacity-60"
+    >
+      Nothing here yet
+    </aside>
+  );
+}
+
+function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
+  const layout = usePanelLayout(layouts[app]);
+  const [listWidth, setListWidth] = useState(260);
+  const [listPreview, setListPreview] = useState<number | null>(null);
+  const [theme, setTheme] = useState("dark");
+  return (
+    <AppFrame collapseBelow={900}>
+      <Toolbar>
+        <PanelToggle {...layout.toggle("left")} />
+        <Toolbar.DragRegion>
+          <span className="text-[13px] opacity-70">{app}</span>
+        </Toolbar.DragRegion>
+        <IconButton
+          label="Toggle theme"
+          onClick={() => {
+            const next = theme === "dark" ? "light" : "dark";
+            document.documentElement.dataset.theme = next;
+            setTheme(next);
+          }}
+        >
+          <Dot />
+        </IconButton>
+        <PanelToggle {...layout.toggle("right")} />
+      </Toolbar>
+      <AppFrame.Body>
+        <SidePanel
+          {...layout.panel("left")}
+          collapsed={
+            <IconRail>
+              {APPS.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  aria-label={a}
+                  aria-current={a === app ? "true" : undefined}
+                  onClick={() => onSwitch(a)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-base-200 text-[12px] font-semibold"
+                >
+                  {a.slice(0, 2).toUpperCase()}
+                </button>
+              ))}
+              <IconRail.Spacer />
+              <IconButton
+                label="Expand left panel"
+                onClick={() => layouts[app].setOpen("left", true)}
+              >
+                <Dot />
+              </IconButton>
+            </IconRail>
+          }
+        >
+          <Nav label="Apps">
+            <Nav.Header>
+              <div className="px-2 py-2 font-semibold">Voltron demo</div>
+            </Nav.Header>
+            <Nav.Body>
+              <Nav.Section title="Apps">
+                {APPS.map((a) => (
+                  <Nav.Row key={a} icon={<Dot />} current={a === app} onClick={() => onSwitch(a)}>
+                    {a}
+                  </Nav.Row>
+                ))}
+              </Nav.Section>
+            </Nav.Body>
+            <Nav.Footer>
+              <IconButton label="Settings">
+                <Dot />
+              </IconButton>
+            </Nav.Footer>
+          </Nav>
+        </SidePanel>
+        <Main
+          overflow={app === "Helm" ? "hidden" : "auto"}
+          className={app === "Helm" ? "flex-row" : "p-6"}
+        >
+          {app === "Helm" ? (
+            <>
+              <div
+                style={{ width: listPreview ?? listWidth }}
+                className="shrink-0 overflow-y-auto p-4"
+              >
+                Note list
+              </div>
+              <PanelSeparator
+                label="Resize note list"
+                width={listPreview ?? listWidth}
+                bounds={{ min: 200, max: 480 }}
+                onPreview={setListPreview}
+                onCommit={setListWidth}
+              />
+              <div className="min-w-0 flex-1 overflow-y-auto p-6">Editor</div>
+            </>
+          ) : (
+            <p>{app} main content. Narrow the window below 900px to hide both panels.</p>
+          )}
+        </Main>
+        <SidePanel {...layout.panel("right")}>
+          <Placeholder label={app === "Compass" ? "Chat" : "Side panel"} />
+        </SidePanel>
+      </AppFrame.Body>
+    </AppFrame>
+  );
+}
+
+function Demo() {
+  const [app, setApp] = useState<App>("Forge");
+  return <Shell key={app} app={app} onSwitch={setApp} />;
+}
+
+const root = document.getElementById("root");
+if (root) {
+  createRoot(root).render(
+    <StrictMode>
+      <Demo />
+    </StrictMode>,
+  );
+}

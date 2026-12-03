@@ -1,0 +1,98 @@
+# Voltron UI
+
+Shared UI for Forge, Helm, Judgement and Compass: one look, one behavior, fixed in one place.
+
+The library is small, controlled React parts that each app composes. The app owns its content and state; Voltron owns the frame, the panel behavior and the styling.
+
+## Install
+
+While developing alongside the apps, link the local checkout and rebuild on change:
+
+```bash
+# in each app
+npm install ../voltron-ui
+# in voltron-ui
+npm run build:watch
+```
+
+Releases are installed from a pinned GitHub Release asset, never a branch:
+
+```bash
+npm install https://github.com/jordanpapaleo/voltron-ui/releases/download/vX.Y.Z/jordanpapaleo-voltron-ui-X.Y.Z.tgz
+```
+
+Then add the stylesheet and let Tailwind see the components' classes. The apps use Tailwind 4 and daisyUI 5. In the app's main CSS file, write the `@source` path relative to that file:
+
+```css
+@import "tailwindcss";
+@import "@jordanpapaleo/voltron-ui/voltron.css";
+@plugin "daisyui";
+@source "../node_modules/@jordanpapaleo/voltron-ui/dist";
+```
+
+## Compose the frame
+
+```tsx
+import {
+  AppFrame, createPanelLayout, IconRail, Main, Nav, PanelToggle, SidePanel, Toolbar, usePanelLayout,
+} from "@jordanpapaleo/voltron-ui";
+
+// Module level: menus, shortcuts and stores can call it directly.
+export const appLayout = createPanelLayout({ storageKey: "myapp.panels", left: {}, right: {} });
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const layout = usePanelLayout(appLayout);
+  return (
+    <AppFrame collapseBelow={900}>
+      <Toolbar>
+        <PanelToggle {...layout.toggle("left")} />
+        <Toolbar.DragRegion>{/* breadcrumb */}</Toolbar.DragRegion>
+        <PanelToggle {...layout.toggle("right")} />
+      </Toolbar>
+      <AppFrame.Body>
+        <SidePanel {...layout.panel("left")} collapsed={<IconRail>{/* tiles */}</IconRail>}>
+          <Nav label="Navigation">
+            <Nav.Header>{/* brand, top actions */}</Nav.Header>
+            <Nav.Body>
+              <Nav.Section title="Views">
+                <Nav.Row icon={<MyIcon />} current>Home</Nav.Row>
+              </Nav.Section>
+            </Nav.Body>
+            <Nav.Footer>{/* settings */}</Nav.Footer>
+          </Nav>
+        </SidePanel>
+        <Main>{children}</Main>
+        <SidePanel {...layout.panel("right")}>{/* tools */}</SidePanel>
+      </AppFrame.Body>
+    </AppFrame>
+  );
+}
+```
+
+## What's in the box
+
+| Export | What it does |
+| --- | --- |
+| `AppFrame`, `AppFrame.Body`, `useFrameNarrow` | The window column. `collapseBelow` collapses side panels in narrow windows; a panel with a rail shows its rail, so navigation is always reachable. |
+| `Toolbar`, `Toolbar.DragRegion` | The title-bar strip: Tauri drag regions, plus room for the macOS traffic lights. |
+| `SidePanel` | A controlled, resizable side panel; its `collapsed` slot holds an `IconRail`. |
+| `PanelSeparator`, `usePanelResize` | Drag and arrow-key resizing with preview and commit. |
+| `Main` | The main landmark, with one configurable scroll owner. |
+| `PanelToggle`, `IconButton`, `PanelIcon` | Toolbar and rail buttons. |
+| `IconRail` (`.Spacer`, `.Divider`) | The 52px collapsed left column. |
+| `Nav` (`.Header`, `.Body`, `.Section`, `.Row`, `.Footer`) | The left nav frame and rows. |
+| `createPanelLayout`, `usePanelLayout`, `validateLayout` | Saved panel state: open/closed and widths, checked on load and clamped to bounds. |
+| `clampWidth`, `DEFAULT_BOUNDS`, `useWindowWidth`, `isTyping` | Small shared utilities. |
+
+The library has no app stores, Tauri calls, global shortcuts or icon-set dependency. Its own chrome icons are inline SVG; every other icon is a slot.
+
+## Develop
+
+```bash
+npm install
+npm run dev          # demo of the four app shapes on http://localhost:1460
+npm test             # Vitest
+npm run test:types   # tsc
+npm run lint         # Biome
+npm run build        # dist/: index.js, index.d.ts, voltron.css
+```
