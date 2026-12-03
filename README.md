@@ -69,6 +69,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 ```
 
+## Panes (Herdr-style workspace)
+
+The main area is a pane workspace: a tree of rows and columns with panes at the leaves. Panes render flat, keyed by id, so splitting or moving a pane never remounts its content.
+
+```tsx
+import { createPaneLayout, Pane, PaneWorkspace, singlePane } from "@jordanpapaleo/voltron-ui";
+
+export const appPanes = createPaneLayout({ storageKey: "myapp.panes", initial: singlePane("main") });
+
+<Main>
+  <PaneWorkspace layout={appPanes} onSplit={(id, direction) => null /* new pane id, or null */}>
+    {(id) => (
+      <Pane title="Chat" context="~/project" can={{ split: false, close: false, maximize: false, move: false }}>
+        {/* content */}
+      </Pane>
+    )}
+  </PaneWorkspace>
+</Main>
+```
+
+- **Header actions:** Split right, Split down, Expand/Collapse, Close. Each needs its capability in `can` (all default off). Splitting also needs `onSplit`; close, expand and move need more than one pane.
+- **Moving:** drag a pane's header onto another pane. An edge drop moves it beside that pane, and a center drop swaps the two. Escape cancels.
+- **Dividers:** resize by dragging, or with the arrow keys (2% per step).
+- **Model:** the pure functions (`splitPane`, `closePane`, `movePane`, `resizeSplit`, `toggleMaximize`, `computeRects`, `validatePaneLayout`) are exported for tests and custom stores.
+
 ## What's in the box
 
 | Export | What it does |

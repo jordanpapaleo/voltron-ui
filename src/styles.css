@@ -69,4 +69,45 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 1px;
   }
+
+  .vt-pane {
+    border: 1px solid color-mix(in srgb, var(--color-base-content) 12%, transparent);
+    border-radius: 8px;
+    background: var(--color-base-100);
+    overflow: hidden;
+  }
+  .vt-pane[data-active="true"] {
+    border-color: var(--color-primary);
+  }
+  .vt-pane-header {
+    border-bottom: 1px solid color-mix(in srgb, var(--color-base-content) 8%, transparent);
+    user-select: none;
+  }
+  .vt-pane-divider:hover,
+  .vt-pane-divider:focus-visible {
+    background: color-mix(in srgb, var(--color-primary) 35%, transparent);
+    outline: none;
+  }
+  .vt-pane-drop {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+    border: 2px solid var(--color-primary);
+  }
+  .vt-pane-drop-center {
+    inset: 4px;
+  }
+  .vt-pane-drop-left {
+    inset: 4px 50% 4px 4px;
+  }
+  .vt-pane-drop-right {
+    inset: 4px 4px 4px 50%;
+  }
+  .vt-pane-drop-top {
+    inset: 4px 4px 50% 4px;
+  }
+  .vt-pane-drop-bottom {
+    inset: 50% 4px 4px 4px;
+  }
 }

@@ -28,3 +28,32 @@ export { SidePanel, type SidePanelProps } from "./layout/SidePanel";
 export { type PanelResizeOptions, usePanelResize } from "./layout/use-panel-resize";
 export { useWindowWidth } from "./layout/use-window-width";
 export { isTyping } from "./lib/is-typing";
+export {
+  closePane,
+  computeRects,
+  type Direction,
+  type DividerRect,
+  type Edge,
+  type LayoutNode,
+  MIN_FRACTION,
+  movePane,
+  type PaneLayoutState,
+  type PaneNode,
+  paneIds,
+  type Rect,
+  resizeSplit,
+  type SplitNode,
+  setActive,
+  singlePane,
+  splitPane,
+  toggleMaximize,
+  validatePaneLayout,
+} from "./panes/model";
+export { Pane, type PaneCapabilities, type PaneProps } from "./panes/Pane";
+export { PaneWorkspace, type PaneWorkspaceProps } from "./panes/PaneWorkspace";
+export {
+  createPaneLayout,
+  type PaneLayout,
+  type PaneLayoutOptions,
+  usePaneLayout,
+} from "./panes/pane-layout";

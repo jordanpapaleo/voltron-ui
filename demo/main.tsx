@@ -3,21 +3,25 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AppFrame,
+  createPaneLayout,
   createPanelLayout,
   IconButton,
   IconRail,
   Main,
   Nav,
+  Pane,
   PanelSeparator,
   PanelToggle,
+  PaneWorkspace,
   SidePanel,
+  singlePane,
   Toolbar,
   usePanelLayout,
 } from "../src";
 import "./demo.css";
 
-type App = "Forge" | "Helm" | "Judgement" | "Compass";
-const APPS: App[] = ["Forge", "Helm", "Judgement", "Compass"];
+type App = "Forge" | "Helm" | "Judgement" | "Compass" | "Panes";
+const APPS: App[] = ["Forge", "Helm", "Judgement", "Compass", "Panes"];
 
 const layouts = {
   Forge: createPanelLayout({ storageKey: "demo.forge", left: {}, right: {} }),
@@ -31,12 +35,42 @@ const layouts = {
     left: { bounds: { min: 180, max: 360, initial: 220 } },
     right: { open: false },
   }),
+  Panes: createPanelLayout({ storageKey: "demo.panes-shell", left: {}, right: { open: false } }),
   Compass: createPanelLayout({
     storageKey: "demo.compass",
     left: {},
     right: { bounds: { initial: 400 }, open: false },
   }),
 };
+
+const paneLayout = createPaneLayout({ storageKey: "demo.panes", initial: singlePane("p1") });
+let paneCount = Math.max(
+  1,
+  ...(JSON.stringify(paneLayout.getState())
+    .match(/"p(\d+)"/g)
+    ?.map((m) => Number(m.slice(2, -1))) ?? [1]),
+);
+
+/** Every pane action on, so the demo exercises the whole layout model. */
+function PanesDemo() {
+  return (
+    <PaneWorkspace layout={paneLayout} onSplit={() => `p${++paneCount}`}>
+      {(id) => (
+        <Pane
+          title={`Pane ${id.slice(1)}`}
+          context="drag the header to move"
+          can={{ split: true, close: true, maximize: true, move: true }}
+        >
+          <textarea
+            aria-label={`Notes for pane ${id.slice(1)}`}
+            placeholder="Type here; content survives splits and moves"
+            className="h-full w-full resize-none bg-transparent p-3 text-sm outline-none"
+          />
+        </Pane>
+      )}
+    </PaneWorkspace>
+  );
+}
 
 function Dot() {
   return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
@@ -125,10 +159,12 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
           </Nav>
         </SidePanel>
         <Main
-          overflow={app === "Helm" ? "hidden" : "auto"}
-          className={app === "Helm" ? "flex-row" : "p-6"}
+          overflow={app === "Helm" || app === "Panes" ? "hidden" : "auto"}
+          className={app === "Helm" ? "flex-row" : app === "Panes" ? "p-1" : "p-6"}
         >
-          {app === "Helm" ? (
+          {app === "Panes" ? (
+            <PanesDemo />
+          ) : app === "Helm" ? (
             <>
               <div
                 style={{ width: listPreview ?? listWidth }}
