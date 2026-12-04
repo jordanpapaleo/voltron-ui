@@ -1,17 +1,22 @@
-import { act, render, screen } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Dock } from "../dock/Dock";
-import { createDock } from "../dock/dock-store";
-import { emptyDock } from "../dock/model";
+import { createDock, type DockStore } from "../dock/dock-store";
+import { type DockState, emptyDock, groupIds } from "../dock/model";
 import {
   codeScope,
   deferred,
   type FakeCodeBackend,
   fakeCodeBackend,
+  fakeTodoBackend,
+  todo,
   unsigned,
 } from "../test/fake-code-backend";
 import type { ToolDefinition } from "../tools/tool";
-import type { CodeScope, Entry, FolderChangesView, GhStatus } from "./backend";
-import { changesTool, filesTool, prTool } from "./tools";
+import type { CodeScope, Entry, FolderChangesView, GhStatus, Todo } from "./backend";
+import { editorTabData } from "./editor-placement";
+import { changesTool, editorTool, filesTool, prTool, todoTool } from "./tools";
 
 let backend: FakeCodeBackend;
 beforeEach(() => {
@@ -126,5 +131,330 @@ describe("switching scope never shows the previous workspace's data", () => {
     await act(async () => late.resolve(status("First has no remote")));
     expect(screen.queryByText("First has no remote")).not.toBeInTheDocument();
     expect(screen.getByText("Other has no remote")).toBeInTheDocument();
+  });
+});
+
+describe("To do", () => {
+  it("is a single-tab tool with its own id and label", () => {
+    const tool = todoTool({ backend: fakeTodoBackend(), scope: codeScope() });
+    expect(tool).toMatchObject({ id: "todo", label: "To do" });
+    expect(tool.multiple).toBeFalsy();
+    expect(
+      todoTool({ backend: fakeTodoBackend(), scope: null, id: "t", label: "Tasks" }),
+    ).toMatchObject({ id: "t", label: "Tasks" });
+  });
+
+  it("shows the empty message without a workspace", () => {
+    const todos = fakeTodoBackend();
+    mount(todoTool({ backend: todos, scope: null }));
+    expect(screen.getByText("Pick a workspace to use To do.")).toBeInTheDocument();
+    expect(todos.calls).toEqual([]);
+  });
+
+  it("counts open items on its tab", () => {
+    const { swap } = mount(
+      todoTool({ backend: fakeTodoBackend(), scope: codeScope(), openCount: 2 }),
+    );
+    const tab = screen.getByRole("tab", { name: "To do, 2 open" });
+    expect(tab).toHaveTextContent("2");
+    swap(todoTool({ backend: fakeTodoBackend(), scope: codeScope(), openCount: 0 }));
+    expect(screen.getByRole("tab", { name: /^To do/ })).not.toHaveTextContent(/\d/);
+  });
+
+  it("switching scope never shows the previous workspace's items", async () => {
+    const todos = fakeTodoBackend();
+    const late = deferred<Todo[]>();
+    todos.handle("todosList", (scopeId) =>
+      scopeId === "w1" ? late.promise : [todo({ id: "o1", title: "Other workspace item" })],
+    );
+    const { swap } = mount(todoTool({ backend: todos, scope: codeScope() }));
+    swap(todoTool({ backend: todos, scope: otherScope }));
+    expect(
+      await screen.findByRole("listitem", { name: "Other workspace item" }),
+    ).toBeInTheDocument();
+    await act(async () => late.resolve([todo({ title: "First workspace item" })]));
+    expect(screen.queryByText("First workspace item")).not.toBeInTheDocument();
+  });
+});
+
+describe("Files and Editor", () => {
+  const scope = codeScope({ folders: [codeScope().folders[0]] });
+  beforeEach(() => {
+    backend.handle("filesList", (_f, dir) =>
+      dir
+        ? [{ name: "app.ts", relPath: "src/app.ts", isDir: false, ignored: false }]
+        : [
+            { name: "src", relPath: "src", isDir: true, ignored: false },
+            { name: "a.md", relPath: "a.md", isDir: false, ignored: false },
+            { name: "b.md", relPath: "b.md", isDir: false, ignored: false },
+          ],
+    );
+    backend.handle("filePreview", (_f, path) => ({
+      text: `# ${path}`,
+      binary: false,
+      truncated: false,
+    }));
+  });
+
+  function mountBoth(initial?: DockState) {
+    const tools = [filesTool({ backend, scope }), editorTool({ backend, scope })];
+    const dock = createDock({ storageKey: "code-split", initial: initial ?? emptyDock("main") });
+    render(<Dock dock={dock} tools={tools} />);
+    if (!initial)
+      act(() => {
+        dock.openTool(tools[0]);
+      });
+    return dock;
+  }
+  const editorTabs = (dock: DockStore) =>
+    Object.values(dock.getState().groups)
+      .flatMap((g) => g.tabs)
+      .filter((t) => t.tool === "editor");
+  const click = async (name: RegExp) =>
+    userEvent.click(await screen.findByRole("treeitem", { name }));
+  const editorText = () =>
+    (
+      EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement) as EditorView
+    ).state.doc.toString();
+  const typeInEditor = async () => {
+    const dom = await vi.waitFor(() => {
+      const el = document.querySelector(".cm-editor");
+      if (!el) throw new Error("no editor");
+      return el as HTMLElement;
+    });
+    const view = EditorView.findFromDOM(dom) as EditorView;
+    act(() => view.dispatch({ changes: { from: 0, insert: "x" } }));
+  };
+
+  it("the first click opens an Editor split right of the tree, as a preview tab", async () => {
+    const dock = mountBoth();
+    await click(/a\.md/);
+    const groups = groupIds(dock.getState());
+    expect(groups).toHaveLength(2);
+    expect(dock.getState().layout.root).toMatchObject({ type: "split", direction: "row" });
+    const [tree, editor] = groups;
+    expect(dock.getState().groups[tree].tabs.map((t) => t.tool)).toEqual(["files"]);
+    expect(dock.getState().groups[editor].tabs[0].data).toEqual({
+      scopeId: "w1",
+      folderId: "f1",
+      path: "a.md",
+      preview: true,
+    });
+    const tab = await screen.findByRole("tab", { name: "a.md" });
+    expect(tab).toHaveAttribute("data-preview", "true");
+    await vi.waitFor(() => expect(editorText()).toBe("# a.md"));
+  });
+
+  it("the next click replaces the preview tab", async () => {
+    const dock = mountBoth();
+    await click(/a\.md/);
+    const [first] = editorTabs(dock);
+    await click(/b\.md/);
+    expect(editorTabs(dock).map((t) => t.id)).toEqual([first.id]);
+    expect(await screen.findByRole("tab", { name: "b.md" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(editorText()).toBe("# b.md"));
+  });
+
+  it("editing keeps the tab, so the next click opens a new preview", async () => {
+    const dock = mountBoth();
+    await click(/a\.md/);
+    await typeInEditor();
+    await vi.waitFor(() =>
+      expect(screen.getByRole("tab", { name: /a\.md/ })).not.toHaveAttribute("data-preview"),
+    );
+    await click(/b\.md/);
+    expect(editorTabs(dock).map((t) => editorTabData(t.data))).toEqual([
+      { scopeId: "w1", folderId: "f1", path: "a.md", preview: false },
+      { scopeId: "w1", folderId: "f1", path: "b.md", preview: true },
+    ]);
+  });
+
+  it("a double-click keeps the file, in the tree or on the tab", async () => {
+    const dock = mountBoth();
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
+    expect(editorTabData(editorTabs(dock)[0].data)?.preview).toBe(false);
+    await click(/b\.md/);
+    const tab = await screen.findByRole("tab", { name: "b.md" });
+    expect(tab).toHaveAttribute("data-preview", "true");
+    await userEvent.dblClick(tab);
+    await vi.waitFor(() =>
+      expect(screen.getByRole("tab", { name: "b.md" })).not.toHaveAttribute("data-preview"),
+    );
+    expect(editorTabs(dock)).toHaveLength(2);
+  });
+
+  it("clicking a file that's already open focuses its tab", async () => {
+    const dock = mountBoth();
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
+    await click(/b\.md/);
+    await click(/a\.md/);
+    expect(editorTabs(dock)).toHaveLength(2);
+    const group = Object.values(dock.getState().groups).find((g) =>
+      g.tabs.some((t) => t.tool === "editor"),
+    );
+    const active = group?.tabs.find((t) => t.id === group.activeTabId);
+    expect(editorTabData(active?.data)?.path).toBe("a.md");
+  });
+
+  it("files go to the last-used Editor window", async () => {
+    const dock = mountBoth();
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.md/ }));
+    // Split b.md into its own Editor window, then use the first one again.
+    const [a, b] = editorTabs(dock);
+    act(() => dock.splitTab(b.id, "bottom"));
+    const groupOf = (tabId: string) =>
+      Object.entries(dock.getState().groups).find(([, g]) =>
+        g.tabs.some((t) => t.id === tabId),
+      )?.[0];
+    const aGroup = groupOf(a.id) as string;
+    const bGroup = groupOf(b.id) as string;
+    act(() => dock.activateGroup(aGroup));
+    await click(/src/);
+    await click(/app\.ts/);
+    expect(
+      groupOf(
+        editorTabs(dock).find((t) => editorTabData(t.data)?.path === "src/app.ts")?.id as string,
+      ),
+    ).toBe(aGroup);
+    act(() => dock.activateGroup(bGroup));
+    await click(/a\.md/); // already open: focused where it is
+    expect(groupOf(a.id)).toBe(aGroup);
+  });
+
+  it("a tab with unsaved edits shows a dot, and closing it asks", async () => {
+    let answer = false;
+    backend.handle("confirm", () => answer);
+    const dock = mountBoth();
+    await click(/a\.md/);
+    await typeInEditor();
+    const tab = await screen.findByRole("tab", { name: /a\.md/ });
+    expect(within(tab).getByLabelText("Unsaved changes")).toBeInTheDocument();
+    screen.getByRole("button", { name: "Close a.md" }).click();
+    await vi.waitFor(() =>
+      expect(backend.calls).toContainEqual({
+        cmd: "confirm",
+        args: { message: "Discard unsaved changes to a.md?" },
+      }),
+    );
+    expect(editorTabs(dock)).toHaveLength(1);
+    answer = true;
+    screen.getByRole("button", { name: "Close a.md" }).click();
+    await vi.waitFor(() => expect(editorTabs(dock)).toHaveLength(0));
+  });
+
+  it("closing an Editor window with several unsaved tabs asks once", async () => {
+    let answer = false;
+    backend.handle("confirm", () => answer);
+    const dock = mountBoth();
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.md/ }));
+    await vi.waitFor(() => expect(document.querySelectorAll(".cm-editor")).toHaveLength(2));
+    for (const dom of document.querySelectorAll(".cm-editor")) {
+      const view = EditorView.findFromDOM(dom as HTMLElement) as EditorView;
+      act(() => view.dispatch({ changes: { from: 0, insert: "x" } }));
+    }
+    const editorGroup = screen.getAllByRole("region")[1];
+    await userEvent.click(within(editorGroup).getByRole("button", { name: "Close group" }));
+    await vi.waitFor(() =>
+      expect(backend.calls.filter((c) => c.cmd === "confirm")).toEqual([
+        { cmd: "confirm", args: { message: "Discard unsaved changes to 2 files (a.md, b.md)?" } },
+      ]),
+    );
+    expect(editorTabs(dock)).toHaveLength(2);
+    answer = true;
+    await userEvent.click(within(editorGroup).getByRole("button", { name: "Close group" }));
+    await vi.waitFor(() => expect(editorTabs(dock)).toHaveLength(0));
+  });
+
+  it("an editor that goes away while its tab stays leaves nothing marked unsaved", async () => {
+    const saved: DockState = {
+      layout: { root: { type: "pane", id: "main" }, activeId: "main", maximizedId: null },
+      groups: {
+        main: {
+          tabs: [
+            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.md" } },
+          ],
+          activeTabId: "e1",
+        },
+      },
+    };
+    const dock = createDock({ storageKey: "code-unmount", initial: saved });
+    const view = render(<Dock dock={dock} tools={[editorTool({ backend, scope })]} />);
+    await typeInEditor();
+    expect(screen.getAllByLabelText("Unsaved changes").length).toBeGreaterThan(0);
+    view.rerender(<Dock dock={dock} tools={[editorTool({ backend, scope: null })]} />);
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    screen.getByRole("button", { name: "Close a.md" }).click();
+    await vi.waitFor(() => expect(editorTabs(dock)).toHaveLength(0));
+    expect(backend.calls.some((c) => c.cmd === "confirm")).toBe(false);
+  });
+
+  it("a dirty preview is never replaced", async () => {
+    const dock = mountBoth();
+    await click(/a\.md/);
+    await typeInEditor();
+    await click(/b\.md/);
+    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.md", "b.md"]);
+  });
+
+  it("closing Files leaves open files open", async () => {
+    const dock = mountBoth();
+    await click(/a\.md/);
+    screen.getByRole("button", { name: "Close Files" }).click();
+    await vi.waitFor(() =>
+      expect(
+        Object.values(dock.getState().groups).flatMap((g) => g.tabs.map((t) => t.tool)),
+      ).toEqual(["editor"]),
+    );
+    expect(screen.getByRole("tab", { name: "a.md" })).toBeInTheDocument();
+  });
+
+  it("Editor tabs reopen from saved data; a missing file says so", async () => {
+    backend.handle("filePreview", (_f, path) => {
+      if (path === "gone.md") throw new Error("No such file or directory");
+      return { text: `# ${path}`, binary: false, truncated: false };
+    });
+    const saved: DockState = {
+      layout: { root: { type: "pane", id: "main" }, activeId: "main", maximizedId: null },
+      groups: {
+        main: {
+          tabs: [
+            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.md" } },
+            { id: "e2", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "gone.md" } },
+          ],
+          activeTabId: "e2",
+        },
+      },
+    };
+    mountBoth(saved);
+    expect(
+      await screen.findByText("Can't open gone.md. It may have been moved or deleted."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "a.md" })).toBeInTheDocument();
+  });
+
+  it("an Editor opened from + says to open a file from Files", () => {
+    const tool = editorTool({ backend, scope });
+    mount(tool);
+    expect(screen.getByText("Open a file from Files.")).toBeInTheDocument();
+    expect(tool).toMatchObject({ id: "editor", label: "Editor", multiple: true });
+  });
+
+  it("an Editor without a workspace says to pick one", () => {
+    mount(editorTool({ backend, scope: null }));
+    expect(screen.getByText("Pick a workspace to use Editor.")).toBeInTheDocument();
+  });
+
+  it("a one-click open reuses an empty Editor tab", async () => {
+    const dock = mountBoth();
+    act(() => {
+      dock.openTool({ id: "editor", multiple: true });
+    });
+    act(() => {
+      dock.activateTab(dock.getState().groups.main.tabs[0].id);
+    });
+    await click(/a\.md/);
+    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.md"]);
   });
 });

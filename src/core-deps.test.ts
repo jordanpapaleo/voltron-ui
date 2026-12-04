@@ -1,10 +1,13 @@
 // @vitest-environment node
-// The core entry must stay light: no Tauri, Zustand, xterm or markdown in
-// anything `src/index.ts` imports (those live in the terminal and chat entries).
+// The core entry must stay light: no Tauri, Zustand, xterm, markdown or
+// CodeMirror in anything `src/index.ts` imports (those live in the terminal,
+// chat and code entries).
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const FORBIDDEN = [/^@tauri-apps\//, /^zustand/, /^@xterm\//, /^react-markdown/, /^remark-/];
+/** The code entry's editor: allowed there, never in the core. */
+const CODE_EDITOR = [/^@codemirror\//, /^@lezer\//];
 
 function resolveLocal(from: string, spec: string): string | null {
   const base = resolve(dirname(from), spec);
@@ -45,18 +48,22 @@ function importGraph(entry: string) {
   return { files: [...seen], packages: [...packages] };
 }
 
-it("the core entry imports no Tauri, Zustand, xterm or markdown", () => {
+it("the core entry imports no Tauri, Zustand, xterm, markdown or CodeMirror", () => {
   const { files, packages } = importGraph(resolve(__dirname, "index.ts"));
   expect(files.some((f) => f.includes("/chrome/ContextMenu"))).toBe(true);
   expect(
     files.filter((f) => f.includes("/chat/") || f.includes("/terminal/") || f.includes("/code/")),
   ).toEqual([]);
-  expect(packages.filter((p) => FORBIDDEN.some((re) => re.test(p)))).toEqual([]);
+  expect(packages.filter((p) => [...FORBIDDEN, ...CODE_EDITOR].some((re) => re.test(p)))).toEqual(
+    [],
+  );
 });
 
 it("the code entry imports no Tauri, Zustand, xterm, markdown, chat or terminal", () => {
   const { files, packages } = importGraph(resolve(__dirname, "code/index.ts"));
   expect(files.some((f) => f.endsWith("/code/tools.tsx"))).toBe(true);
+  expect(files.some((f) => f.endsWith("/code/TodoView.tsx"))).toBe(true);
+  expect(files.some((f) => f.endsWith("/code/CodeEditor.tsx"))).toBe(true);
   expect(files.filter((f) => f.includes("/chat/") || f.includes("/terminal/"))).toEqual([]);
   expect(packages.filter((p) => FORBIDDEN.some((re) => re.test(p)))).toEqual([]);
 });

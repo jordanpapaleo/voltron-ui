@@ -64,6 +64,11 @@ export interface DockStore {
   /** Moves a whole group beside another (edge), or merges it into that group (center). */
   moveGroup(groupId: string, targetGroupId: string, edge: Edge): void;
   resizeGroups(splitId: string, index: number, delta: number): void;
+  /**
+   * Window ids, most recently active first (open windows only; not saved).
+   * E.g. an Editor opens files in the last-used Editor window.
+   */
+  recentGroups(): string[];
 }
 
 let counter = 0;
@@ -90,9 +95,12 @@ export function createDock(options: DockOptions): DockStore {
     if (unlocked) state = { ...state, layout: setActive(state.layout, unlocked) };
   }
   const listeners = new Set<() => void>();
+  let recent = [state.layout.activeId];
   const apply = (next: DockState) => {
     if (next === state) return;
     state = next;
+    const active = state.layout.activeId;
+    if (recent[0] !== active) recent = [active, ...recent.filter((id) => id !== active)];
     try {
       localStorage.setItem(options.storageKey, JSON.stringify(state));
     } catch {
@@ -158,6 +166,10 @@ export function createDock(options: DockOptions): DockStore {
     resizeGroups: (splitId, index, delta) => {
       if (separatorTouchesLocked(state, splitId, index, isLocked)) return;
       apply(withLayout(resizeSplit(state.layout, splitId, index, delta)));
+    },
+    recentGroups: () => {
+      const open = new Set(groupIds(state));
+      return recent.filter((id) => open.has(id));
     },
   };
 }

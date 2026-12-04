@@ -151,3 +151,64 @@ it("reset does not notify when history is already just that entry", () => {
   expect(listener).toHaveBeenCalledTimes(3);
   expect(h.getState().entries).toEqual([{ view: "home" }]);
 });
+
+describe("canLeave", () => {
+  it("a synchronous no keeps the current place for push, back and forward", () => {
+    let ok = true;
+    const canLeave = vi.fn(() => ok);
+    const h = createHistory<string>({ initial: "a", canLeave });
+    expect(h.push("b")).toBe(true);
+    expect(canLeave).toHaveBeenLastCalledWith("a", "b");
+    ok = false;
+    expect(h.push("c")).toBe(false);
+    expect(h.back()).toBe(false);
+    expect(h.getState()).toMatchObject({ current: "b", entries: ["a", "b"] });
+    ok = true;
+    expect(h.back()).toBe(true);
+    ok = false;
+    expect(h.forward()).toBe(false);
+    expect(h.getState().current).toBe("a");
+  });
+
+  it("an async answer moves once it says yes, and not on no", async () => {
+    let answer!: (ok: boolean) => void;
+    const h = createHistory<string>({
+      initial: "a",
+      canLeave: () => new Promise<boolean>((r) => (answer = r)),
+    });
+    expect(h.push("b")).toBe(false);
+    expect(h.getState().current).toBe("a");
+    answer(false);
+    await Promise.resolve();
+    expect(h.getState().current).toBe("a");
+    h.push("b");
+    answer(true);
+    await vi.waitFor(() => expect(h.getState().current).toBe("b"));
+  });
+
+  it("an answer that arrives after history moved on does nothing", async () => {
+    let answer!: (ok: boolean) => void;
+    let ask = true;
+    const h = createHistory<string>({
+      initial: "a",
+      canLeave: () => (ask ? new Promise<boolean>((r) => (answer = r)) : true),
+    });
+    h.push("b");
+    ask = false;
+    h.replace("z");
+    answer(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.getState().entries).toEqual(["z"]);
+  });
+
+  it("isn't asked for pushing the current place, replace or reset", () => {
+    const canLeave = vi.fn(() => false);
+    const h = createHistory<string>({ initial: "a", canLeave });
+    h.push("a");
+    h.replace("b");
+    h.reset("c");
+    expect(canLeave).not.toHaveBeenCalled();
+    expect(h.getState().current).toBe("c");
+  });
+});

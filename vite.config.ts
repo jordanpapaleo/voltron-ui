@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   build: {
     // Core UI, plus the terminal, chat and code tools (and their Tauri engines) as
-    // separate entries, so the core never pulls in xterm, markdown or Tauri.
+    // separate entries, so the core never pulls in xterm, markdown, CodeMirror or Tauri.
     lib: {
       entry: {
         index: "src/index.ts",
@@ -28,6 +28,9 @@ export default defineConfig({
         "react-dom",
         "react/jsx-runtime",
         /^@xterm\//,
+        // One copy of CodeMirror in the app (two @codemirror/state copies break it).
+        /^@codemirror\//,
+        /^@lezer\//,
         /^@tauri-apps\/api/,
         /^react-markdown/,
         /^remark-gfm/,

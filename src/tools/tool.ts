@@ -2,6 +2,7 @@
 // into regions. A tool renders its own tabs in a Dock.
 import type { ReactElement, ReactNode } from "react";
 import type { DockTabProps } from "../dock/Dock";
+import type { DockStore } from "../dock/dock-store";
 import type { DockTab } from "../dock/model";
 
 export type Region = "left" | "center" | "right";
@@ -9,6 +10,8 @@ export type Region = "left" | "center" | "right";
 export interface ToolContext {
   /** Saves state on this tab (kept with the dock), e.g. a terminal's session id. */
   setData(data: unknown): void;
+  /** The Dock the tab is in (e.g. to open another tool beside it). */
+  dock: DockStore;
 }
 
 /** A tool's own section in the app's Settings (e.g. Chat's Models). */
@@ -37,6 +40,17 @@ export interface ToolDefinition {
   render(tab: DockTab, context: ToolContext): ReactElement<DockTabProps>;
   /** Called when one of its tabs is closed (× or its group closed). */
   onClose?(tab: DockTab): void;
+  /**
+   * Asked before one of its tabs closes (× or its group closed), e.g. to
+   * confirm discarding unsaved edits; false keeps the tab (and its group) open.
+   */
+  confirmClose?(tab: DockTab): boolean | Promise<boolean>;
+  /**
+   * Asked once for all of this tool's tabs closing together (their group
+   * closed), instead of `confirmClose` per tab, e.g. one "Discard unsaved
+   * changes to 3 files?" rather than three questions.
+   */
+  confirmCloseTabs?(tabs: DockTab[]): boolean | Promise<boolean>;
   /** Its section in Settings; tools sharing a section id show it once. */
   settings?: ToolSettings;
 }

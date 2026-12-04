@@ -2,7 +2,7 @@
 // Panes render flat, keyed by id, and are absolutely positioned, so moving or
 // splitting never remounts their content.
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
-import { PaneContext, type PaneContextValue } from "./context";
+import { PaneContext, type PaneContextValue, type PaneControls, resolveControls } from "./context";
 import { computeRects, type Direction, type Rect } from "./model";
 import { PaneDivider } from "./PaneDivider";
 import type { PaneLayout } from "./pane-layout";
@@ -15,13 +15,21 @@ export interface PaneWorkspaceProps {
   children: (paneId: string) => ReactNode;
   /** Returns the new pane's id, or null to decline. Without it, splitting is off. */
   onSplit?: (paneId: string, direction: Direction) => string | null;
+  /** Header controls to show; all by default. `"none"` hides them (the title stays). */
+  controls?: PaneControls;
   className?: string;
 }
 
 const FULL: Rect = { x: 0, y: 0, width: 1, height: 1 };
 const pct = (n: number) => `${n * 100}%`;
 
-export function PaneWorkspace({ layout, children, onSplit, className = "" }: PaneWorkspaceProps) {
+export function PaneWorkspace({
+  layout,
+  children,
+  onSplit,
+  controls,
+  className = "",
+}: PaneWorkspaceProps) {
   const state = usePaneLayout(layout);
   const ref = useRef<HTMLDivElement>(null);
   const { panes, dividers } = useMemo(() => computeRects(state.root), [state.root]);
@@ -31,6 +39,7 @@ export function PaneWorkspace({ layout, children, onSplit, className = "" }: Pan
 
   const contextFor = (id: string): PaneContextValue => ({
     id,
+    controls: resolveControls(controls),
     several,
     maximized: state.maximizedId === id,
     canSplit: !!onSplit,

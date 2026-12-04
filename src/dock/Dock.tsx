@@ -11,6 +11,7 @@ import {
   useRef,
 } from "react";
 import { IconButton } from "../chrome/IconButton";
+import { type PaneControlSet, type PaneControls, resolveControls } from "../panes/context";
 import { CloseIcon, CollapseIcon, ExpandIcon, SplitDownIcon, SplitRightIcon } from "../panes/icons";
 import { computeRects, type Rect } from "../panes/model";
 import { PaneDivider } from "../panes/PaneDivider";
@@ -29,6 +30,8 @@ export interface DockTool extends ToolMenuItem {
   /** A reusable tool draws its own tabs (see ToolDefinition); otherwise the Dock's children do. */
   render?: ToolDefinition["render"];
   onClose?: ToolDefinition["onClose"];
+  confirmClose?: ToolDefinition["confirmClose"];
+  confirmCloseTabs?: ToolDefinition["confirmCloseTabs"];
 }
 
 export interface DockTabProps {
@@ -40,6 +43,10 @@ export interface DockTabProps {
   label?: string;
   /** Name of the tab's × button. Default "Close <title>". */
   closeLabel?: string;
+  /** A preview tab (e.g. a file opened with one click): its title is in italics. */
+  preview?: boolean;
+  /** The tab was double-clicked (e.g. to keep a preview tab). */
+  onDoubleClick?: () => void;
   /**
    * Small icon buttons for this tab's own window header, before the Dock's
    * controls (compact and full headers; the active tab's, in a multi-tab window).
@@ -69,6 +76,8 @@ export interface DockProps {
    * stack shows a compact header (grip and group label) instead of a tab strip.
    */
   compact?: boolean;
+  /** Header controls to show; all by default. Unavailable controls are always hidden. */
+  controls?: PaneControls;
   className?: string;
 }
 
@@ -102,8 +111,10 @@ export function Dock({
   emptyState,
   headerActions,
   compact = false,
+  controls,
   className = "",
 }: DockProps) {
+  const shown = resolveControls(controls);
   const state = useDock(dock);
   const ref = useRef<HTMLDivElement>(null);
   const workspace = useCallback(() => ref.current, []);
@@ -159,23 +170,73 @@ export function Dock({
     for (const tab of group.tabs) {
       const tool = toolById.get(tab.tool);
       const element = tool?.render
-        ? tool.render(tab, { setData: (data) => dock.setTabData(tab.id, data) })
+        ? tool.render(tab, { setData: (data) => dock.setTabData(tab.id, data), dock })
         : (children?.(tab) ?? null);
       views.set(tab.id, readTab(element));
     }
   }
-  // Closing tabs tells their tools (e.g. a terminal ends its session).
-  const closeTab = (tabId: string) => {
-    const found = Object.values(state.groups)
+  // Closing tabs asks their tools first (e.g. unsaved edits), then tells them
+  // (e.g. a terminal ends its session). Questions come one at a time (a tool
+  // with confirmCloseTabs is asked once for all its tabs) and the first "no"
+  // stops. Without a question it closes at once; after an awaited answer,
+  // `close(true)` closes only the tabs that were asked about.
+  const whenAllowed = (tabs: DockTab[], close: (afterAsking: boolean) => void) => {
+    const asks: (() => boolean | Promise<boolean>)[] = [];
+    const byTool = new Map<string, DockTab[]>();
+    for (const tab of tabs) byTool.set(tab.tool, [...(byTool.get(tab.tool) ?? []), tab]);
+    for (const [toolId, toolTabs] of byTool) {
+      const tool = toolById.get(toolId);
+      if (tool?.confirmCloseTabs) {
+        const ask = tool.confirmCloseTabs.bind(tool);
+        asks.push(() => ask(toolTabs));
+      } else if (tool?.confirmClose) {
+        const ask = tool.confirmClose.bind(tool);
+        for (const tab of toolTabs) asks.push(() => ask(tab));
+      }
+    }
+    for (let i = 0; i < asks.length; i++) {
+      const answer = asks[i]();
+      if (answer === false) return;
+      if (answer === true) continue;
+      const rest = asks.slice(i + 1);
+      void (async () => {
+        if (!(await answer)) return;
+        for (const ask of rest) if (!(await ask())) return;
+        close(true);
+      })().catch(() => {});
+      return;
+    }
+    close(false);
+  };
+  const tabById = (tabId: string) =>
+    Object.values(dock.getState().groups)
       .flatMap((g) => g.tabs)
       .find((t) => t.id === tabId);
-    if (found) toolById.get(found.tool)?.onClose?.(found);
-    dock.closeTab(tabId);
+  const closeTab = (tabId: string) => {
+    const found = tabById(tabId);
+    whenAllowed(found ? [found] : [], () => {
+      if (found) toolById.get(found.tool)?.onClose?.(found);
+      dock.closeTab(tabId);
+    });
   };
   const closeGroup = (groupId: string) => {
     if (lockedGroup(groupId)) return;
-    for (const tab of state.groups[groupId]?.tabs ?? []) toolById.get(tab.tool)?.onClose?.(tab);
-    dock.closeGroup(groupId);
+    const tabs = state.groups[groupId]?.tabs ?? [];
+    whenAllowed(tabs, (afterAsking) => {
+      const now = dock.getState().groups[groupId]?.tabs ?? [];
+      const unchanged = now.length === tabs.length && now.every((t, i) => t.id === tabs[i].id);
+      if (!afterAsking || unchanged) {
+        for (const tab of tabs) toolById.get(tab.tool)?.onClose?.(tab);
+        dock.closeGroup(groupId);
+        return;
+      }
+      // Tabs came or went while asking: close only those that were asked about.
+      for (const tab of tabs) {
+        if (!tabById(tab.id)) continue;
+        toolById.get(tab.tool)?.onClose?.(tab);
+        dock.closeTab(tab.id);
+      }
+    });
   };
   const pick = (groupId: string) => (toolId: string) => {
     const tool = toolById.get(toolId);
@@ -192,6 +253,7 @@ export function Dock({
           rect={rectOf(id)}
           hidden={maximized !== null && maximized !== id}
           several={several}
+          controls={shown}
           header={headerOf(id)}
           dock={dock}
           views={views}
@@ -359,6 +421,7 @@ function GroupFrame({
   rect,
   hidden,
   several,
+  controls,
   header,
   dock,
   views,
@@ -378,6 +441,7 @@ function GroupFrame({
   rect: Rect;
   hidden: boolean;
   several: boolean;
+  controls: Required<PaneControlSet>;
   header: HeaderKind;
   dock: DockStore;
   views: Map<string, DockTabProps>;
@@ -411,16 +475,18 @@ function GroupFrame({
   const activeActions = group.activeTabId ? views.get(group.activeTabId)?.actions : undefined;
   const fullHeader = (
     <header className="vt-pane-header flex h-8 shrink-0 items-center gap-1 pr-1">
-      <IconButton
-        size="sm"
-        label="Move group"
-        title="Drag to move this group"
-        className="vt-dock-grip ml-0.5"
-        data-vt-drag-handle
-        onPointerDown={onGripPointerDown}
-      >
-        <GripIcon />
-      </IconButton>
+      {controls.grip && (
+        <IconButton
+          size="sm"
+          label="Move group"
+          title="Drag to move this group"
+          className="vt-dock-grip ml-0.5"
+          data-vt-drag-handle
+          onPointerDown={onGripPointerDown}
+        >
+          <GripIcon />
+        </IconButton>
+      )}
       <div
         role="tablist"
         aria-label="Tabs"
@@ -444,7 +510,9 @@ function GroupFrame({
                 aria-label={view?.label}
                 tabIndex={selected ? 0 : -1}
                 className="flex min-w-0 items-center gap-1.5"
+                data-preview={view?.preview ? "true" : undefined}
                 onClick={() => dock.activateTab(tab.id)}
+                onDoubleClick={view?.onDoubleClick}
                 onPointerDown={(event) => onTabPointerDown(tab.id, event)}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowRight") step(1);
@@ -452,58 +520,60 @@ function GroupFrame({
                 }}
               >
                 {view?.icon}
-                <span className="truncate">{view?.title}</span>
+                <span className={`truncate ${view?.preview ? "italic" : ""}`}>{view?.title}</span>
                 {view?.badge !== undefined && view.badge !== null && (
                   <span className="vt-dock-badge">{view.badge}</span>
                 )}
               </button>
-              <IconButton
-                size="sm"
-                label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
-                className="vt-dock-tab-close"
-                onClick={() => onCloseTab(tab.id)}
-              >
-                <CloseIcon />
-              </IconButton>
+              {controls.close && (
+                <IconButton
+                  size="sm"
+                  label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
+                  className="vt-dock-tab-close"
+                  onClick={() => onCloseTab(tab.id)}
+                >
+                  <CloseIcon />
+                </IconButton>
+              )}
             </div>
           );
         })}
       </div>
       <TabActions actions={activeActions} />
       {headerActions}
-      <ToolMenu tools={tools} onPick={onPick} />
-      <IconButton
-        size="sm"
-        label="Split right"
-        disabled={!canSplit}
-        onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "right")}
-      >
-        <SplitRightIcon />
-      </IconButton>
-      <IconButton
-        size="sm"
-        label="Split down"
-        disabled={!canSplit}
-        onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "bottom")}
-      >
-        <SplitDownIcon />
-      </IconButton>
-      <IconButton
-        size="sm"
-        label={isMax ? "Collapse group" : "Expand group"}
-        disabled={!several && !isMax}
-        onClick={() => dock.toggleMaximizeGroup(id)}
-      >
-        {isMax ? <CollapseIcon /> : <ExpandIcon />}
-      </IconButton>
-      <IconButton
-        size="sm"
-        label="Close group"
-        disabled={!several && group.tabs.length === 0}
-        onClick={() => onCloseGroup(id)}
-      >
-        <CloseIcon />
-      </IconButton>
+      {controls.add && <ToolMenu tools={tools} onPick={onPick} />}
+      {controls.split && canSplit && (
+        <>
+          <IconButton
+            size="sm"
+            label="Split right"
+            onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "right")}
+          >
+            <SplitRightIcon />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label="Split down"
+            onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "bottom")}
+          >
+            <SplitDownIcon />
+          </IconButton>
+        </>
+      )}
+      {controls.maximize && (several || isMax) && (
+        <IconButton
+          size="sm"
+          label={isMax ? "Collapse group" : "Expand group"}
+          onClick={() => dock.toggleMaximizeGroup(id)}
+        >
+          {isMax ? <CollapseIcon /> : <ExpandIcon />}
+        </IconButton>
+      )}
+      {controls.close && (several || group.tabs.length > 0) && (
+        <IconButton size="sm" label="Close group" onClick={() => onCloseGroup(id)}>
+          <CloseIcon />
+        </IconButton>
+      )}
     </header>
   );
   // A single-tab window in a stack: the grip (moves the window, like the full
@@ -513,16 +583,18 @@ function GroupFrame({
       data-vt-dock-compact
       className="vt-pane-header flex h-6 shrink-0 items-center gap-1 pr-1"
     >
-      <IconButton
-        size="sm"
-        label="Move group"
-        title="Drag to move this group"
-        className="vt-dock-grip ml-0.5"
-        data-vt-drag-handle
-        onPointerDown={onGripPointerDown}
-      >
-        <GripIcon />
-      </IconButton>
+      {controls.grip && (
+        <IconButton
+          size="sm"
+          label="Move group"
+          title="Drag to move this group"
+          className="vt-dock-grip ml-0.5"
+          data-vt-drag-handle
+          onPointerDown={onGripPointerDown}
+        >
+          <GripIcon />
+        </IconButton>
+      )}
       <div
         role="tablist"
         aria-label="Tabs"
@@ -537,11 +609,13 @@ function GroupFrame({
           aria-selected
           aria-label={onlyView?.label}
           className="vt-dock-label flex min-w-0 items-center gap-1.5"
+          data-preview={onlyView?.preview ? "true" : undefined}
           onClick={() => dock.activateTab(only.id)}
+          onDoubleClick={onlyView?.onDoubleClick}
           onPointerDown={(event) => onTabPointerDown(only.id, event)}
         >
           {onlyView?.icon}
-          <span className="truncate">{onlyView?.title}</span>
+          <span className={`truncate ${onlyView?.preview ? "italic" : ""}`}>{onlyView?.title}</span>
           {onlyView?.badge !== undefined && onlyView.badge !== null && (
             <span className="vt-dock-badge">{onlyView.badge}</span>
           )}
@@ -549,21 +623,25 @@ function GroupFrame({
       </div>
       <TabActions actions={onlyView?.actions} />
       {headerActions}
-      <ToolMenu tools={tools} onPick={onPick} />
-      <IconButton
-        size="sm"
-        label={isMax ? "Collapse group" : "Expand group"}
-        onClick={() => dock.toggleMaximizeGroup(id)}
-      >
-        {isMax ? <CollapseIcon /> : <ExpandIcon />}
-      </IconButton>
-      <IconButton
-        size="sm"
-        label={onlyView?.closeLabel ?? `Close ${onlyView?.title ?? "tab"}`}
-        onClick={() => onCloseTab(only.id)}
-      >
-        <CloseIcon />
-      </IconButton>
+      {controls.add && <ToolMenu tools={tools} onPick={onPick} />}
+      {controls.maximize && (several || isMax) && (
+        <IconButton
+          size="sm"
+          label={isMax ? "Collapse group" : "Expand group"}
+          onClick={() => dock.toggleMaximizeGroup(id)}
+        >
+          {isMax ? <CollapseIcon /> : <ExpandIcon />}
+        </IconButton>
+      )}
+      {controls.close && (
+        <IconButton
+          size="sm"
+          label={onlyView?.closeLabel ?? `Close ${onlyView?.title ?? "tab"}`}
+          onClick={() => onCloseTab(only.id)}
+        >
+          <CloseIcon />
+        </IconButton>
+      )}
     </header>
   );
   return (

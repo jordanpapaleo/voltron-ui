@@ -255,6 +255,10 @@
     font-weight: 500;
     background: color-mix(in srgb, var(--color-base-content) 8%, transparent);
   }
+  /* A badge whose content draws nothing (e.g. no unsaved dot) takes no space. */
+  .vt-dock-badge:empty {
+    display: none;
+  }
   /* A window's own actions, set apart from the Dock's controls by a divider. */
   .vt-dock-actions {
     display: flex;

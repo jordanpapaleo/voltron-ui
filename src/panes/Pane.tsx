@@ -35,9 +35,11 @@ export function Pane({
   children,
 }: PaneProps) {
   const pane = usePaneContext();
-  const canSplit = !!can.split && pane.canSplit;
-  const canClose = !!can.close && pane.several;
-  const canMaximize = !!can.maximize && (pane.several || pane.maximized);
+  // Unavailable controls are hidden, never shown disabled.
+  const { controls } = pane;
+  const canSplit = controls.split && !!can.split && pane.canSplit;
+  const canClose = controls.close && !!can.close && pane.several;
+  const canMaximize = controls.maximize && !!can.maximize && (pane.several || pane.maximized);
   const canMove = !!can.move && pane.several && !pane.maximized;
   return (
     <section
@@ -57,33 +59,30 @@ export function Pane({
         )}
         <span className="flex-1" />
         {actions}
-        <IconButton
-          size="sm"
-          label="Split right"
-          disabled={!canSplit}
-          onClick={() => pane.split("row")}
-        >
-          <SplitRightIcon />
-        </IconButton>
-        <IconButton
-          size="sm"
-          label="Split down"
-          disabled={!canSplit}
-          onClick={() => pane.split("column")}
-        >
-          <SplitDownIcon />
-        </IconButton>
-        <IconButton
-          size="sm"
-          label={pane.maximized ? "Collapse pane" : "Expand pane"}
-          disabled={!canMaximize}
-          onClick={pane.toggleMaximize}
-        >
-          {pane.maximized ? <CollapseIcon /> : <ExpandIcon />}
-        </IconButton>
-        <IconButton size="sm" label="Close pane" disabled={!canClose} onClick={pane.close}>
-          <CloseIcon />
-        </IconButton>
+        {canSplit && (
+          <>
+            <IconButton size="sm" label="Split right" onClick={() => pane.split("row")}>
+              <SplitRightIcon />
+            </IconButton>
+            <IconButton size="sm" label="Split down" onClick={() => pane.split("column")}>
+              <SplitDownIcon />
+            </IconButton>
+          </>
+        )}
+        {canMaximize && (
+          <IconButton
+            size="sm"
+            label={pane.maximized ? "Collapse pane" : "Expand pane"}
+            onClick={pane.toggleMaximize}
+          >
+            {pane.maximized ? <CollapseIcon /> : <ExpandIcon />}
+          </IconButton>
+        )}
+        {canClose && (
+          <IconButton size="sm" label="Close pane" onClick={pane.close}>
+            <CloseIcon />
+          </IconButton>
+        )}
       </header>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </section>

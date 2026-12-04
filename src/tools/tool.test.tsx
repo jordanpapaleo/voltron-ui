@@ -84,6 +84,147 @@ describe("Dock with tool definitions", () => {
   });
 });
 
+it("gives a tool its dock, so it can open other tools", async () => {
+  localStorage.clear();
+  const dock = createDock({ storageKey: "tools", initial: emptyDock("main") });
+  const opener: ToolDefinition = {
+    id: "opener",
+    label: "Opener",
+    render: (_tab, ctx) => (
+      <Dock.Tab title="Opener">
+        <button type="button" onClick={() => ctx.dock.openTool({ id: "terminal", multiple: true })}>
+          open terminal
+        </button>
+      </Dock.Tab>
+    ),
+  };
+  render(<Dock dock={dock} tools={[opener, echo("terminal", "Terminal")]} />);
+  act(() => {
+    dock.openTool({ id: "opener" });
+  });
+  await userEvent.click(screen.getByRole("button", { name: "open terminal" }));
+  expect(dock.getState().groups.main.tabs.map((t) => t.tool)).toEqual(["opener", "terminal"]);
+});
+
+describe("confirmClose", () => {
+  function setup(confirmClose: ToolDefinition["confirmClose"]) {
+    localStorage.clear();
+    const onClose = vi.fn();
+    const dock = createDock({ storageKey: "tools", initial: emptyDock("main") });
+    render(<Dock dock={dock} tools={[echo("files", "Files", { onClose, confirmClose })]} />);
+    act(() => {
+      dock.openTool({ id: "files", multiple: true });
+    });
+    return { dock, onClose };
+  }
+
+  it("keeps the tab when the tool says no", async () => {
+    const confirmClose = vi.fn(() => false);
+    const { dock, onClose } = setup(confirmClose);
+    await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(confirmClose).toHaveBeenCalledWith(expect.objectContaining({ tool: "files" }));
+    expect(dock.getState().groups.main.tabs).toHaveLength(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes once an async answer says yes", async () => {
+    let answer!: (ok: boolean) => void;
+    const { dock, onClose } = setup(() => new Promise<boolean>((r) => (answer = r)));
+    await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(dock.getState().groups.main.tabs).toHaveLength(1);
+    await act(async () => answer(true));
+    expect(dock.getState().groups.main.tabs).toHaveLength(0);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before closing a group, and keeps it on no", async () => {
+    let ok = false;
+    const { dock } = setup(async () => ok);
+    act(() => {
+      dock.openTool({ id: "files", multiple: true });
+    });
+    await userEvent.click(
+      within(screen.getByRole("region")).getByRole("button", { name: "Split right" }),
+    );
+    const right = () => screen.getAllByRole("region")[1];
+    await userEvent.click(within(right()).getByRole("button", { name: "Close group" }));
+    await act(async () => {});
+    expect(Object.keys(dock.getState().groups)).toHaveLength(2);
+    ok = true;
+    await userEvent.click(within(right()).getByRole("button", { name: "Close group" }));
+    await vi.waitFor(() => expect(Object.keys(dock.getState().groups)).toHaveLength(1));
+  });
+});
+
+describe("closing a group of tabs that ask", () => {
+  function setupGroup(extra: Partial<ToolDefinition>) {
+    localStorage.clear();
+    const dock = createDock({ storageKey: "tools", initial: emptyDock("main") });
+    render(
+      <Dock dock={dock} tools={[echo("files", "Files", extra), echo("terminal", "Terminal")]} />,
+    );
+    act(() => {
+      dock.openTool({ id: "files", multiple: true });
+      dock.openTool({ id: "files", multiple: true });
+      dock.openTool({ id: "files", multiple: true });
+    });
+    return dock;
+  }
+  const closeFirstGroup = () =>
+    userEvent.click(
+      within(screen.getAllByRole("region")[0]).getByRole("button", { name: "Close group" }),
+    );
+
+  it("asks a tool once for all its tabs (confirmCloseTabs)", async () => {
+    const confirmCloseTabs = vi.fn(() => false);
+    const confirmClose = vi.fn(() => true);
+    const dock = setupGroup({ confirmCloseTabs, confirmClose });
+    // The only window can't be closed; give it a neighbour first.
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    const files = dock.getState().groups.main.tabs.filter((t) => t.tool === "files");
+    act(() => dock.splitTab(dock.getState().groups.main.tabs[3].id, "right"));
+    await closeFirstGroup();
+    expect(confirmCloseTabs).toHaveBeenCalledTimes(1);
+    expect(confirmCloseTabs).toHaveBeenCalledWith(files);
+    expect(confirmClose).not.toHaveBeenCalled();
+    expect(dock.getState().groups.main.tabs).toHaveLength(3);
+  });
+
+  it("asks tab by tab otherwise, and stops at the first no", async () => {
+    const answers = [Promise.resolve(false)];
+    const confirmClose = vi.fn(() => answers.shift() ?? true);
+    const dock = setupGroup({ confirmClose });
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    act(() => dock.splitTab(dock.getState().groups.main.tabs[3].id, "right"));
+    await closeFirstGroup();
+    await act(async () => {});
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    expect(dock.getState().groups.main.tabs).toHaveLength(3);
+  });
+
+  it("after an async yes, tabs opened meanwhile stay open", async () => {
+    let answer!: (ok: boolean) => void;
+    const dock = setupGroup({
+      confirmCloseTabs: () => new Promise<boolean>((r) => (answer = r)),
+    });
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    act(() => dock.splitTab(dock.getState().groups.main.tabs[3].id, "right"));
+    await closeFirstGroup();
+    let added = "";
+    act(() => {
+      added = dock.openTool({ id: "terminal", multiple: true }, { groupId: "main" });
+    });
+    await act(async () => answer(true));
+    expect(dock.getState().groups.main.tabs.map((t) => t.id)).toEqual([added]);
+  });
+});
+
 describe("toolSettingsSections", () => {
   const settings = (id: string, label: string) => ({
     id,

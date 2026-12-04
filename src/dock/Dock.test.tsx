@@ -115,7 +115,9 @@ describe("groups", () => {
   it("splits the active tab into a new group, keeping its content mounted", async () => {
     const { dock } = setup();
     await addTool("Chat");
-    expect(within(groups()[0]).getByRole("button", { name: "Split right" })).toBeDisabled();
+    expect(
+      within(groups()[0]).queryByRole("button", { name: "Split right" }),
+    ).not.toBeInTheDocument();
     await addTool("Changes");
     const moving = tabIds(dock)[1];
     const body = screen.getByLabelText(`Body ${moving}`);
@@ -906,5 +908,106 @@ describe("a window's own actions are set apart from the Dock's controls", () => 
     setupSep(true, false);
     expect(document.querySelector("[data-vt-dock-divider]")).toBeNull();
     expect(document.querySelector("[data-vt-dock-actions]")).toBeNull();
+  });
+});
+
+describe("preview tabs and double-click", () => {
+  it("draws a preview tab's title in italics and reports a double-click", async () => {
+    localStorage.clear();
+    const store = createDock({ storageKey: "dock-preview", initial: emptyDock("main") });
+    const onDoubleClick = vi.fn();
+    render(
+      <Dock dock={store} tools={TOOLS}>
+        {(tab) => (
+          <Dock.Tab
+            title={tab.tool === "chat" ? "notes.md" : "Changes"}
+            preview={tab.tool === "chat"}
+            onDoubleClick={onDoubleClick}
+          >
+            <p>body</p>
+          </Dock.Tab>
+        )}
+      </Dock>,
+    );
+    act(() => {
+      store.openTool({ id: "chat", multiple: true });
+      store.openTool({ id: "changes" });
+    });
+    const preview = screen.getByRole("tab", { name: "notes.md" });
+    expect(preview).toHaveAttribute("data-preview", "true");
+    expect(within(preview).getByText("notes.md")).toHaveClass("italic");
+    expect(screen.getByRole("tab", { name: "Changes" })).not.toHaveAttribute("data-preview");
+    await userEvent.dblClick(preview);
+    expect(onDoubleClick).toHaveBeenCalled();
+  });
+});
+
+describe("controls", () => {
+  const renderDock = (props: Partial<React.ComponentProps<typeof Dock>> = {}) => {
+    localStorage.clear();
+    const store = createDock({ storageKey: "dock-ctl", initial: emptyDock("main") });
+    render(
+      <Dock dock={store} tools={TOOLS} {...props}>
+        {(tab) => <Dock.Tab title={tab.tool === "chat" ? "Chat" : "Changes"}>body</Dock.Tab>}
+      </Dock>,
+    );
+    return store;
+  };
+  const names = () =>
+    within(groups()[0])
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+
+  it("hides unavailable controls instead of disabling them", async () => {
+    renderDock();
+    await addTool("Chat");
+    const buttons = within(groups()[0]).getAllByRole("button");
+    expect(buttons.filter((b) => (b as HTMLButtonElement).disabled)).toHaveLength(0);
+    expect(names()).not.toContain("Split right");
+    expect(names()).not.toContain("Expand group");
+    expect(names()).toContain("Close group");
+  });
+
+  it('controls="none" removes every header control but keeps the tabs', () => {
+    const store = createDock({ storageKey: "dock-none", initial: emptyDock("main") });
+    store.openTool(TOOLS[0]);
+    store.openTool(TOOLS[1]);
+    localStorage.clear();
+    render(
+      <Dock dock={store} tools={TOOLS} controls="none">
+        {(tab) => <Dock.Tab title={tab.tool === "chat" ? "Chat" : "Changes"}>body</Dock.Tab>}
+      </Dock>,
+    );
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(within(groups()[0]).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("controls config hides only what is named", () => {
+    const store = createDock({ storageKey: "dock-some", initial: emptyDock("main") });
+    store.openTool(TOOLS[0]);
+    store.openTool(TOOLS[0]);
+    render(
+      <Dock dock={store} tools={TOOLS} controls={{ add: false, grip: false, split: false }}>
+        {() => <Dock.Tab title="Chat">body</Dock.Tab>}
+      </Dock>,
+    );
+    expect(names()).not.toContain("Add tool");
+    expect(names()).not.toContain("Move group");
+    expect(names()).not.toContain("Split right");
+    expect(names()).toContain("Close group");
+  });
+
+  it("shows split when available and no config is given", () => {
+    const store = createDock({ storageKey: "dock-def", initial: emptyDock("main") });
+    store.openTool(TOOLS[0]);
+    store.openTool(TOOLS[0]);
+    render(
+      <Dock dock={store} tools={TOOLS}>
+        {() => <Dock.Tab title="Chat">body</Dock.Tab>}
+      </Dock>,
+    );
+    expect(names()).toEqual(
+      expect.arrayContaining(["Split right", "Split down", "Add tool", "Move group"]),
+    );
   });
 });

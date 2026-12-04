@@ -31,7 +31,7 @@ describe("dragging a pane by its header", () => {
     render(
       <PaneWorkspace layout={layout}>
         {(id) => (
-          <Pane title={`Pane ${id}`} can={{ move: true }}>
+          <Pane title={`Pane ${id}`} can={{ move: true, close: true }}>
             body {id}
           </Pane>
         )}

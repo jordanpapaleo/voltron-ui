@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { singlePane } from "./model";
+import { singlePane, splitPane } from "./model";
 import { Pane, type PaneCapabilities } from "./Pane";
 import { PaneWorkspace } from "./PaneWorkspace";
 import { createPaneLayout, type PaneLayout } from "./pane-layout";
@@ -39,7 +39,11 @@ beforeEach(() => localStorage.clear());
 
 describe("Pane frame and header", () => {
   it("shows the title, context and the four actions", () => {
-    setup();
+    const layout = createPaneLayout({
+      storageKey: "panes",
+      initial: splitPane(singlePane("a"), "a", "row", "b"),
+    });
+    setup({ layout });
     expect(within(pane("a")).getByText("Pane a")).toBeInTheDocument();
     expect(within(pane("a")).getByText("ctx a")).toBeInTheDocument();
     for (const name of ["Split right", "Split down", "Expand pane", "Close pane"]) {
@@ -47,21 +51,21 @@ describe("Pane frame and header", () => {
     }
   });
 
-  it("disables every action by default", () => {
+  it("hides every action by default instead of disabling it", () => {
     setup({ can: {} });
     for (const name of ["Split right", "Split down", "Expand pane", "Close pane"]) {
-      expect(action("a", name)).toBeDisabled();
+      expect(within(pane("a")).queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });
 
-  it("disables close and expand while there is only one pane", () => {
+  it("hides close and expand while there is only one pane", () => {
     setup();
     expect(action("a", "Split right")).toBeEnabled();
-    expect(action("a", "Close pane")).toBeDisabled();
-    expect(action("a", "Expand pane")).toBeDisabled();
+    expect(within(pane("a")).queryByRole("button", { name: "Close pane" })).toBeNull();
+    expect(within(pane("a")).queryByRole("button", { name: "Expand pane" })).toBeNull();
   });
 
-  it("disables splitting when the app gives no onSplit", () => {
+  it("hides splitting when the app gives no onSplit", () => {
     const layout = createPaneLayout({ storageKey: "x", initial: singlePane("a") });
     render(
       <PaneWorkspace layout={layout}>
@@ -72,7 +76,37 @@ describe("Pane frame and header", () => {
         )}
       </PaneWorkspace>,
     );
-    expect(action("a", "Split right")).toBeDisabled();
+    expect(within(pane("a")).queryByRole("button", { name: "Split right" })).toBeNull();
+  });
+
+  it('controls="none" shows the title and no control buttons', () => {
+    const layout = createPaneLayout({ storageKey: "x", initial: singlePane("a") });
+    render(
+      <PaneWorkspace layout={layout} onSplit={() => "b"} controls="none">
+        {(id) => (
+          <Pane title={`Pane ${id}`} can={all}>
+            body
+          </Pane>
+        )}
+      </PaneWorkspace>,
+    );
+    expect(within(pane("a")).getByText("Pane a")).toBeInTheDocument();
+    expect(within(pane("a")).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("controls config hides only the named controls", () => {
+    const layout = createPaneLayout({ storageKey: "x", initial: singlePane("a") });
+    render(
+      <PaneWorkspace layout={layout} onSplit={() => "b"} controls={{ split: false }}>
+        {(id) => (
+          <Pane title={`Pane ${id}`} can={all}>
+            body
+          </Pane>
+        )}
+      </PaneWorkspace>,
+    );
+    expect(within(pane("a")).queryByRole("button", { name: "Split right" })).toBeNull();
+    expect(within(pane("a")).queryByRole("button", { name: "Split down" })).toBeNull();
   });
 
   it("renders extra header actions from the app", () => {

@@ -92,6 +92,13 @@ export const appPanes = createPaneLayout({ storageKey: "myapp.panes", initial: s
 ```
 
 - **Header actions:** Split right, Split down, Expand/Collapse, Close. Each needs its capability in `can` (all default off). Splitting also needs `onSplit`; close, expand and move need more than one pane.
+- **Unavailable controls are hidden, never disabled.** A control that can't act right now (can't split, only one pane to close or expand) is not rendered; a greyed button reads as "enable me". The same rule applies to the Dock headers.
+- **Hiding controls by config:** `controls` on `PaneWorkspace` and `Dock` turns controls off on purpose. `controls="none"` hides them all (the title stays; use it for a main panel); or pass `{ split, maximize, close, add, grip }`, each default `true`. `add` (the "+" tool menu) and `grip` (the move handle) apply to the Dock; `close` also hides each tab's close button.
+
+  ```tsx
+  <PaneWorkspace layout={appPanes} controls="none">{/* … */}</PaneWorkspace>
+  <Dock dock={rightDock} tools={TOOLS} controls={{ split: false }} />
+  ```
 - **Moving:** drag a pane's header onto another pane. An edge drop moves it beside that pane, and a center drop swaps the two. Escape cancels.
 - **Dividers:** resize by dragging, or with the arrow keys (2% per step).
 - **Model:** the pure functions (`splitPane`, `closePane`, `movePane`, `resizeSplit`, `toggleMaximize`, `computeRects`, `validatePaneLayout`) are exported for tests and custom stores.

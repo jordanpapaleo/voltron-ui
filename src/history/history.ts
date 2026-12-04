@@ -14,6 +14,13 @@ export interface HistoryOptions<T> {
   same?: (a: T, b: T) => boolean;
   /** Most steps kept; the oldest are dropped first. Default 100. */
   max?: number;
+  /**
+   * Asked before push, back and forward move from `from` to `to` (e.g. to
+   * confirm discarding unsaved edits). False stays put. A promise stays put
+   * until it answers, then moves on true, unless history changed meanwhile.
+   * `replace` and `reset` (redirects, start-overs) aren't asked.
+   */
+  canLeave?: (from: T, to: T) => boolean | Promise<boolean>;
 }
 
 export interface HistoryState<T> {
@@ -31,14 +38,15 @@ export interface HistoryStore<T> {
   subscribe(listener: () => void): () => void;
   /**
    * Goes somewhere new: drops any forward steps and adds `entry`. Returns
-   * false (and changes nothing) when `entry` is the same as the current place.
+   * false (and changes nothing) when `entry` is the same as the current place,
+   * or `canLeave` said no or hasn't answered yet.
    */
   push(entry: T): boolean;
   /** Swaps the current step for `entry` (e.g. a redirect) without adding a step. */
   replace(entry: T): void;
-  /** Steps back. Returns false at the start. */
+  /** Steps back. Returns false at the start (or as `push` with `canLeave`). */
   back(): boolean;
-  /** Steps forward. Returns false at the end. */
+  /** Steps forward. Returns false at the end (or as `push` with `canLeave`). */
   forward(): boolean;
   /** Starts over with a single step. No-op when history is already just `entry`. */
   reset(entry: T): void;
@@ -62,6 +70,7 @@ export function createHistory<T>({
   initial,
   same = jsonSame,
   max = DEFAULT_HISTORY_MAX,
+  canLeave,
 }: HistoryOptions<T>): HistoryStore<T> {
   if (!(max >= 1)) throw new Error(`createHistory: max must be at least 1 (got ${max})`);
   let state = snapshot([initial], 0);
@@ -72,11 +81,28 @@ export function createHistory<T>({
     for (const listener of listeners) listener();
   };
 
+  /** Moves now when `canLeave` allows it; later when it answers yes (and nothing moved meanwhile). */
+  const guarded = (to: T, move: () => void): boolean => {
+    const ask = canLeave ? canLeave(state.current, to) : true;
+    if (ask === true) {
+      move();
+      return true;
+    }
+    if (ask === false) return false;
+    const asked = state;
+    ask.then(
+      (ok) => {
+        if (ok && state === asked) move();
+      },
+      () => {},
+    );
+    return false;
+  };
+
   const go = (delta: 1 | -1) => {
     const next = state.index + delta;
     if (next < 0 || next >= state.entries.length) return false;
-    set(state.entries, next);
-    return true;
+    return guarded(state.entries[next], () => set(state.entries, next));
   };
 
   return {
@@ -89,9 +115,10 @@ export function createHistory<T>({
     },
     push(entry) {
       if (same(state.current, entry)) return false;
-      const entries = [...state.entries.slice(0, state.index + 1), entry].slice(-max);
-      set(entries, entries.length - 1);
-      return true;
+      return guarded(entry, () => {
+        const entries = [...state.entries.slice(0, state.index + 1), entry].slice(-max);
+        set(entries, entries.length - 1);
+      });
     },
     replace(entry) {
       if (same(state.current, entry)) return;

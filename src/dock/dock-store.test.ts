@@ -197,3 +197,19 @@ describe("focusTool", () => {
     expect(dock.getState()).toBe(before);
   });
 });
+
+describe("recentGroups", () => {
+  it("lists windows most recently active first, and drops closed ones", () => {
+    const dock = make();
+    const a = dock.openTool({ id: "chat", multiple: true });
+    dock.openTool({ id: "chat", multiple: true });
+    expect(dock.recentGroups()).toEqual(["main"]);
+    dock.splitTab(a, "right");
+    const [, right] = groupIds(dock.getState());
+    expect(dock.recentGroups()).toEqual([right, "main"]);
+    dock.activateGroup("main");
+    expect(dock.recentGroups()).toEqual(["main", right]);
+    dock.closeGroup("main");
+    expect(dock.recentGroups()).toEqual([right]);
+  });
+});

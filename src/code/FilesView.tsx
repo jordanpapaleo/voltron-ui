@@ -1,8 +1,8 @@
 // Files: every workspace folder as one tree, loaded a level at a time, with
-// A/M markers, "this chat" dots, a read-only preview and a context menu.
-// Ported from Forge's Files tab.
+// A/M markers, "this chat" dots and a context menu that also copies paths.
+// Clicking a file asks the app to open it (the Editor tool: one click
+// previews, a double-click keeps it). Ported from Forge's Files tab.
 import { type MouseEvent, useEffect, useMemo, useState } from "react";
-import { ContextMenu } from "../chrome/ContextMenu";
 import { AngleDownIcon } from "../chrome/icons";
 import type {
   ChangeStatus,
@@ -11,9 +11,10 @@ import type {
   CodeScope,
   Entry,
   ErrorReporter,
-  Preview,
 } from "./backend";
+import type { EditorFile } from "./FileEditor";
 import { AngleRightIcon, FileAltIcon } from "./icons";
+import { PathMenu, type PathMenuAt } from "./path-menu";
 import { LETTER, logError, NO_PATHS, parentOf } from "./shared";
 import { useScopedLoad } from "./use-scoped-load";
 
@@ -25,6 +26,11 @@ export interface FilesViewProps {
   /** Changing it re-lists open folders and reloads the change markers. */
   refreshKey?: unknown;
   onError?: ErrorReporter;
+  /**
+   * A file was clicked: open it (`pin` false: one click, a preview) or keep it
+   * open (`pin` true: a double-click). The Files tool opens it in an Editor.
+   */
+  onOpenFile?: (file: EditorFile, options: { pin: boolean }) => void;
 }
 
 interface Selected {
@@ -41,7 +47,7 @@ interface TreeContext {
   status: Map<string, ChangeStatus>;
   touched: ReadonlySet<string>;
   selected: Selected | null;
-  onSelect: (s: Selected) => void;
+  onSelect: (s: Selected, pin: boolean) => void;
   onMenu: (e: MouseEvent, entry: Entry) => void;
 }
 
@@ -77,7 +83,7 @@ function Node({
 
   function toggle() {
     if (!entry.isDir) {
-      ctx.onSelect({ folderId: ctx.folder.id, path: entry.relPath });
+      ctx.onSelect({ folderId: ctx.folder.id, path: entry.relPath }, false);
       return;
     }
     if (!open && children === null) {
@@ -98,6 +104,9 @@ function Node({
         aria-expanded={entry.isDir ? open : undefined}
         aria-selected={isSelected}
         onClick={toggle}
+        onDoubleClick={() =>
+          !entry.isDir && ctx.onSelect({ folderId: ctx.folder.id, path: entry.relPath }, true)
+        }
         onContextMenu={(e) => ctx.onMenu(e, entry)}
         title={ignored ? "Ignored by git" : undefined}
         style={{ paddingLeft: 8 + depth * 14 }}
@@ -156,64 +165,19 @@ function Root({ folder, ctx }: { folder: CodeFolder; ctx: Omit<TreeContext, "fol
   );
 }
 
-function PreviewPane({
-  backend,
-  selected,
-  onError,
-}: {
-  backend: CodeBackend;
-  selected: Selected;
-  onError: ErrorReporter;
-}) {
-  const [preview, setPreview] = useState<Preview | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per selected file
-  useEffect(() => {
-    let live = true;
-    setPreview(null);
-    backend
-      .filePreview(selected.folderId, selected.path)
-      .then((p) => live && setPreview(p))
-      .catch((e) => onError("Couldn't preview the file", e));
-    return () => {
-      live = false;
-    };
-  }, [selected.folderId, selected.path]);
-  return (
-    <div className="max-h-[50%] min-h-[8rem] overflow-auto border-t vt-border">
-      <div className="sticky top-0 bg-base-100 px-3 py-1 font-mono text-[11px] vt-muted">
-        {selected.path}
-      </div>
-      {!preview ? (
-        <p className="p-3 text-[12px] vt-muted">Loading…</p>
-      ) : preview.binary ? (
-        <p className="p-3 text-[12px] vt-muted">Binary file</p>
-      ) : (
-        <pre className="whitespace-pre p-3 font-mono text-[11.5px]">{preview.text}</pre>
-      )}
-      {preview?.truncated && (
-        <p className="px-3 pb-3 text-[11px] vt-muted">Showing the first 256 KB.</p>
-      )}
-    </div>
-  );
-}
-
 export function FilesView({
   backend,
   scope,
   touchedPaths = NO_PATHS,
   refreshKey,
   onError = logError,
+  onOpenFile,
 }: FilesViewProps) {
   const changes = useScopedLoad(scope.id, "changes", () => backend.gitChanges(scope.id), {
     refreshKey,
   }).data;
   const [selected, setSelected] = useState<Selected | null>(null);
-  const [menu, setMenu] = useState<{
-    x: number;
-    y: number;
-    folder: CodeFolder;
-    entry: Entry;
-  } | null>(null);
+  const [menu, setMenu] = useState<PathMenuAt | null>(null);
   const statusByFolder = useMemo(
     () =>
       new Map(
@@ -224,7 +188,10 @@ export function FilesView({
       ),
     [changes],
   );
-  const absolute = (m: NonNullable<typeof menu>) => `${m.folder.path}/${m.entry.relPath}`;
+  const openMenu = (e: MouseEvent, folder: CodeFolder, relPath: string) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, folder, relPath });
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -240,48 +207,17 @@ export function FilesView({
               status: statusByFolder.get(folder.id) ?? new Map(),
               touched: touchedPaths,
               selected,
-              onSelect: setSelected,
-              onMenu: (e, entry) => {
-                e.preventDefault();
-                setMenu({ x: e.clientX, y: e.clientY, folder, entry });
+              onSelect: (s, pin) => {
+                setSelected(s);
+                onOpenFile?.(s, { pin });
               },
+              onMenu: (e, entry) => openMenu(e, folder, entry.relPath),
             }}
           />
         ))}
       </div>
-      {selected && <PreviewPane backend={backend} selected={selected} onError={onError} />}
       {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
-          items={[
-            {
-              kind: "action",
-              label: "Open in VS Code",
-              onClick: () =>
-                backend
-                  .fileOpenInVscode(menu.folder.id, menu.entry.relPath)
-                  .catch((e) => onError("Couldn't open VS Code", e)),
-            },
-            {
-              kind: "action",
-              label: "Reveal in Finder",
-              onClick: () =>
-                backend
-                  .revealItemInDir(absolute(menu))
-                  .catch((e) => onError("Couldn't reveal the file", e)),
-            },
-            {
-              kind: "action",
-              label: "Copy path",
-              onClick: () =>
-                navigator.clipboard
-                  .writeText(absolute(menu))
-                  .catch((e) => onError("Couldn't copy the path", e)),
-            },
-          ]}
-        />
+        <PathMenu at={menu} backend={backend} onError={onError} onClose={() => setMenu(null)} />
       )}
     </div>
   );
