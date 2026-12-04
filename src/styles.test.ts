@@ -46,3 +46,15 @@ it("draws the drop highlight above tab content (e.g. a terminal)", () => {
   // Tab bodies sit at z 1 (Dock.tsx); the highlight must be above them.
   expect(z).toBeGreaterThan(1);
 });
+
+it("styles the markdown editor from theme variables and the shared typography", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  const md = css.slice(css.indexOf("Markdown editor (the `markdown` entry)"));
+  expect(md).toContain(".vt-md-content");
+  expect(md).toContain(".vt-md-mermaid");
+  expect(md).toContain(".vt-md-find-active");
+  expect(md).toContain('.vt-md-mode-button[aria-pressed="true"]');
+  // Only theme variables: no hard-coded text or surface colours.
+  expect(md).not.toMatch(/color:\s*#/);
+  expect(md).not.toMatch(/background(-color)?:\s*#/);
+});

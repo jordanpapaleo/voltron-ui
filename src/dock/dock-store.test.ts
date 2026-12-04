@@ -213,3 +213,58 @@ describe("recentGroups", () => {
     expect(dock.recentGroups()).toEqual([right]);
   });
 });
+
+describe("pinned tabs", () => {
+  const primary = { id: "primary", tool: "main" };
+  const pinnedDock = () =>
+    createDock({
+      storageKey: "dock-pinned",
+      initial: {
+        ...emptyDock("main"),
+        groups: { main: { tabs: [primary], activeTabId: "primary" } },
+      },
+      pinned: [primary],
+    });
+
+  it("knows the pinned tools", () => {
+    const dock = pinnedDock();
+    expect(dock.isPinned("main")).toBe(true);
+    expect(dock.isPinned("terminal")).toBe(false);
+  });
+
+  it("never closes a pinned tab", () => {
+    const dock = pinnedDock();
+    dock.closeTab("primary");
+    expect(tabs(dock)).toEqual(["main"]);
+  });
+
+  it("closing its window closes only the other tabs", () => {
+    const dock = pinnedDock();
+    dock.openTool({ id: "terminal", multiple: true });
+    dock.openTool({ id: "terminal", multiple: true });
+    dock.closeGroup("main");
+    expect(tabs(dock)).toEqual(["main"]);
+    expect(dock.getState().groups.main.activeTabId).toBe("primary");
+  });
+
+  it("can still move and split", () => {
+    const dock = pinnedDock();
+    dock.openTool({ id: "terminal", multiple: true });
+    dock.splitTab("primary", "right");
+    expect(groupIds(dock.getState())).toHaveLength(2);
+    expect(tabs(dock)).toEqual(["terminal"]);
+  });
+
+  it("puts a pinned tab back when a saved dock lacks it", () => {
+    localStorage.setItem(
+      "dock-pinned",
+      JSON.stringify({
+        ...emptyDock("main"),
+        groups: { main: { tabs: [{ id: "t1", tool: "terminal" }], activeTabId: "t1" } },
+      }),
+    );
+    const dock = pinnedDock();
+    expect(tabs(dock)).toEqual(["main", "terminal"]);
+    expect(dock.getState().groups.main.activeTabId).toBe("t1");
+  });
+});

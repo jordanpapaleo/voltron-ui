@@ -96,12 +96,12 @@ beforeEach(() => {
     if (!dir)
       return [
         { name: "src", relPath: "src", isDir: true, ignored: false },
-        { name: "README.md", relPath: "README.md", isDir: false, ignored: false },
+        { name: "README.txt", relPath: "README.txt", isDir: false, ignored: false },
       ];
     return [{ name: "app.ts", relPath: "src/app.ts", isDir: false, ignored: false }];
   });
   backend.handle("filePreview", (_folderId, path) =>
-    path === "README.md"
+    path === "README.txt"
       ? { text: "# Hello", binary: false, truncated: false }
       : path === "src/app.ts"
         ? { text: "const a = 1;\n", binary: false, truncated: false }
@@ -169,15 +169,15 @@ it("expanding a directory loads its children once and shows markers", async () =
 
 it("clicking a file opens it in an editor with line numbers; binary files say so", async () => {
   backend.handle("filePreview", (_folderId, path) =>
-    path === "README.md"
+    path === "README.txt"
       ? { text: "# Hello", binary: false, truncated: false }
       : { text: null, binary: true, truncated: false },
   );
   renderView();
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   expect(editorText()).toBe("# Hello");
   expect(document.querySelector(".cm-lineNumbers")).not.toBeNull();
-  expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+  expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
     "contenteditable",
     "true",
   );
@@ -248,7 +248,7 @@ it("a failed save is reported and stays unsaved", async () => {
 it("switching files without unsaved changes doesn't ask", async () => {
   renderView();
   await openApp();
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   await vi.waitFor(() => expect(editorText()).toBe("# Hello"));
   expect(backend.calls.some((c) => c.cmd === "confirm")).toBe(false);
 });
@@ -270,9 +270,9 @@ it("a file over the edit limit opens read-only and says why", async () => {
     truncated: false,
   }));
   renderView();
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   expect(screen.getByText(/Read-only: larger than 1 MB/)).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+  expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
     "contenteditable",
     "false",
   );
@@ -281,9 +281,9 @@ it("a file over the edit limit opens read-only and says why", async () => {
 it("a truncated file opens read-only and says only the start is shown", async () => {
   backend.handle("filePreview", () => ({ text: "start", binary: false, truncated: true }));
   renderView();
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   expect(screen.getByText(/Read-only: larger than 1 MB; showing the start/)).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+  expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
     "contenteditable",
     "false",
   );
@@ -297,7 +297,7 @@ it("a file that isn't UTF-8 opens read-only", async () => {
     lossy: true,
   }));
   renderView();
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   expect(screen.getByText(/Read-only: not UTF-8 text/)).toBeInTheDocument();
 });
 
@@ -305,16 +305,16 @@ it("a file in a read-only folder opens read-only", async () => {
   renderView({
     scope: codeScope({ folders: [{ ...codeScope().folders[0], readOnly: true }] }),
   });
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   expect(screen.getByText(/Read-only: this folder is read-only/)).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+  expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
     "contenteditable",
     "false",
   );
 });
 
 describe("changes on disk", () => {
-  /** README.md on "disk": its text and version, which tests change. */
+  /** README.txt on "disk": its text and version, which tests change. */
   let disk: { text: string; version: string };
   beforeEach(() => {
     disk = { text: "# Hello", version: "v1" };
@@ -340,7 +340,7 @@ describe("changes on disk", () => {
 
   it("a refresh reloads the open file when it has no unsaved changes", async () => {
     const view = renderView({ refreshKey: 0 });
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     disk = { text: "# Changed by an agent", version: "v2" };
     rerenderWith(view, 1);
     await vi.waitFor(() => expect(editorText()).toBe("# Changed by an agent"));
@@ -352,7 +352,7 @@ describe("changes on disk", () => {
 
   it("a refresh keeps unsaved changes", async () => {
     const view = renderView({ refreshKey: 0 });
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type("!");
     disk = { text: "# Changed by an agent", version: "v2" };
     rerenderWith(view, 1);
@@ -364,7 +364,7 @@ describe("changes on disk", () => {
   it("saving sends the version it loaded, then the one it wrote", async () => {
     backend.handle("fileWrite", () => "v9");
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type("!");
     save();
     await vi.waitFor(() => expect(writes()).toHaveLength(1));
@@ -385,14 +385,14 @@ describe("changes on disk", () => {
     });
     backend.handle("confirm", () => true);
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type("!");
     save();
     await vi.waitFor(() => expect(writes()).toHaveLength(2));
     expect(backend.calls).toContainEqual({
       cmd: "confirm",
       args: {
-        message: "README.md changed on disk since you opened it. Overwrite it with your version?",
+        message: "README.txt changed on disk since you opened it. Overwrite it with your version?",
       },
     });
     expect(writes()[1].args).toMatchObject({ contents: "# Hello!", expectedVersion: null });
@@ -410,13 +410,13 @@ describe("changes on disk", () => {
     const answers = [false, true]; // don't overwrite; do reload
     backend.handle("confirm", () => answers.shift());
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type("!");
     disk = { text: "# Theirs", version: "v2" };
     save();
     await vi.waitFor(() => expect(editorText()).toBe("# Theirs"));
     expect(backend.calls.filter((c) => c.cmd === "confirm")[1].args.message).toBe(
-      "Reload README.md from disk? Your unsaved changes will be lost.",
+      "Reload README.txt from disk? Your unsaved changes will be lost.",
     );
     expect(writes()).toHaveLength(1);
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
@@ -429,7 +429,7 @@ describe("changes on disk", () => {
     });
     backend.handle("confirm", () => false);
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type("!");
     save();
     await vi.waitFor(() =>
@@ -449,7 +449,7 @@ describe("line endings", () => {
     const text = `one${eol}two${eol}`;
     backend.handle("filePreview", () => ({ text, binary: false, truncated: false }));
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     type(`three${eol}`);
     expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
     act(() => {
@@ -475,7 +475,7 @@ describe("line endings", () => {
       truncated: false,
     }));
     renderView();
-    await openFile(/README\.md/);
+    await openFile(/README\.txt/);
     // The clipboard on macOS has LF line ends.
     act(() => {
       const v = editor();
@@ -494,8 +494,8 @@ describe("line endings", () => {
 
 it("a folder made read-only while a file is open makes the editor read-only", async () => {
   const view = renderView();
-  await openFile(/README\.md/);
-  expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+  await openFile(/README\.txt/);
+  expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
     "contenteditable",
     "true",
   );
@@ -509,7 +509,7 @@ it("a folder made read-only while a file is open makes the editor read-only", as
     />,
   );
   await vi.waitFor(() =>
-    expect(screen.getByRole("textbox", { name: "README.md" })).toHaveAttribute(
+    expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
       "contenteditable",
       "false",
     ),
@@ -525,7 +525,7 @@ it("a reload that started before a save doesn't bring the old text back", async 
   }));
   backend.handle("fileWrite", () => "v2");
   const view = renderView({ refreshKey: 0 });
-  await openFile(/README\.md/);
+  await openFile(/README\.txt/);
   const slow = deferred<{ text: string; binary: boolean; truncated: boolean; version: string }>();
   backend.handle("filePreview", () => slow.promise);
   view.rerender(
@@ -610,7 +610,7 @@ it("the open file's header copies its paths", async () => {
 it("reports a failed copy", async () => {
   writeText.mockRejectedValueOnce(new Error("denied"));
   renderView();
-  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /README\.md/ }));
+  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /README\.txt/ }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Copy relative path" }));
   await vi.waitFor(() =>
     expect(onError).toHaveBeenCalledWith("Couldn't copy the path", expect.any(Error)),
@@ -619,22 +619,22 @@ it("reports a failed copy", async () => {
 
 it("a file's context menu opens in VS Code, reveals, and copies the path", async () => {
   renderView();
-  const readme = await screen.findByRole("treeitem", { name: /README\.md/ });
+  const readme = await screen.findByRole("treeitem", { name: /README\.txt/ });
   fireEvent.contextMenu(readme);
   await userEvent.click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
   expect(backend.calls).toContainEqual({
     cmd: "fileOpenInVscode",
-    args: { folderId: "f1", path: "README.md" },
+    args: { folderId: "f1", path: "README.txt" },
   });
   fireEvent.contextMenu(readme);
   await userEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
   expect(backend.calls).toContainEqual({
     cmd: "revealItemInDir",
-    args: { path: "/code/reno-fitness-lab/README.md" },
+    args: { path: "/code/reno-fitness-lab/README.txt" },
   });
   fireEvent.contextMenu(readme);
   await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
-  expect(writeText).toHaveBeenCalledWith("/code/reno-fitness-lab/README.md");
+  expect(writeText).toHaveBeenCalledWith("/code/reno-fitness-lab/README.txt");
 });
 
 it("reports a failed reveal", async () => {
@@ -642,7 +642,7 @@ it("reports a failed reveal", async () => {
     throw new Error("nope");
   });
   renderView();
-  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /README\.md/ }));
+  fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /README\.txt/ }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
   await vi.waitFor(() =>
     expect(onError).toHaveBeenCalledWith("Couldn't reveal the file", expect.anything()),
@@ -651,19 +651,19 @@ it("reports a failed reveal", async () => {
 
 it("has no Add folder to workspace button (that lives in Edit workspace)", async () => {
   renderView();
-  await screen.findByRole("treeitem", { name: /README\.md/ });
+  await screen.findByRole("treeitem", { name: /README\.txt/ });
   expect(screen.queryByRole("button", { name: "Add folder to workspace" })).not.toBeInTheDocument();
 });
 
 it("re-lists folders when the refresh key changes (new files appear)", async () => {
   const view = renderView({ refreshKey: 0 });
-  await screen.findByRole("treeitem", { name: /README\.md/ });
+  await screen.findByRole("treeitem", { name: /README\.txt/ });
   backend.handle("filesList", (folderId, dir) =>
     folderId === "f1" && !dir
       ? [
           { name: "src", relPath: "src", isDir: true, ignored: false },
           { name: "NEW.md", relPath: "NEW.md", isDir: false, ignored: false },
-          { name: "README.md", relPath: "README.md", isDir: false, ignored: false },
+          { name: "README.txt", relPath: "README.txt", isDir: false, ignored: false },
         ]
       : [],
   );
@@ -702,14 +702,17 @@ it("git-ignored entries and everything inside them are dimmed", async () => {
 it("one click opens a file, a double-click keeps it", async () => {
   const onOpenFile = vi.fn();
   renderView({ onOpenFile });
-  const readme = await screen.findByRole("treeitem", { name: /README\.md/ });
+  const readme = await screen.findByRole("treeitem", { name: /README\.txt/ });
   await userEvent.click(readme);
   expect(onOpenFile).toHaveBeenLastCalledWith(
-    { folderId: "f1", path: "README.md" },
+    { folderId: "f1", path: "README.txt" },
     { pin: false },
   );
   await userEvent.dblClick(readme);
-  expect(onOpenFile).toHaveBeenLastCalledWith({ folderId: "f1", path: "README.md" }, { pin: true });
+  expect(onOpenFile).toHaveBeenLastCalledWith(
+    { folderId: "f1", path: "README.txt" },
+    { pin: true },
+  );
   // Folders expand; they don't open.
   onOpenFile.mockClear();
   await userEvent.click(screen.getByRole("treeitem", { name: /src/ }));
@@ -721,9 +724,9 @@ it("a file that's gone says so in the editor", async () => {
     throw new Error("No such file or directory");
   });
   renderView();
-  await userEvent.click(await screen.findByRole("treeitem", { name: /README\.md/ }));
+  await userEvent.click(await screen.findByRole("treeitem", { name: /README\.txt/ }));
   expect(
-    await screen.findByText("Can't open README.md. It may have been moved or deleted."),
+    await screen.findByText("Can't open README.txt. It may have been moved or deleted."),
   ).toBeInTheDocument();
   expect(screen.getByText("No such file or directory")).toBeInTheDocument();
 });

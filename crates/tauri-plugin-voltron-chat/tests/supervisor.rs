@@ -647,6 +647,35 @@ fn the_migrated_gateway_runs_claude_with_the_v020_env() {
 }
 
 #[test]
+fn a_builtin_connection_from_the_hooks_runs_claude_with_its_env() {
+    let env = Env::new("replay", "simple_read.jsonl");
+    *env.hooks.builtins.lock().unwrap() = vec![Connection {
+        id: "app-gateway".into(),
+        name: "App gateway".into(),
+        style: ApiStyle::Anthropic,
+        base_url: "http://localhost:4000/anthropic".into(),
+        sign_in: SignIn::None,
+        models: vec![],
+        preset: None,
+    }];
+    env.sup
+        .send(
+            &env.chat.id,
+            "hi",
+            vec![],
+            on(Some("app-gateway"), Some("compass/auto")),
+        )
+        .unwrap();
+    env.sink.wait_for("turn end", |e| turns(e) == 1);
+    assert_eq!(
+        env.file("env.log").trim(),
+        "BASE=http://localhost:4000/anthropic KEY=unused TOKEN=unset"
+    );
+    assert!(env.file("args.log").contains("compass/auto"));
+    assert_eq!(env.sup.builtin_connections().len(), 1);
+}
+
+#[test]
 fn a_bearer_connection_passes_its_key_as_the_auth_token() {
     let env = Env::new("replay", "simple_read.jsonl");
     env.add("or", ApiStyle::Anthropic, SignIn::Bearer, Some("sk-or-1"));

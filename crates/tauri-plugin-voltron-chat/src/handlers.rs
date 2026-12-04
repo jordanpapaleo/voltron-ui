@@ -230,26 +230,40 @@ pub fn codex_login_url(logins: &CodexLogin) -> Option<String> {
 
 // Connections
 
-pub fn connections_list(store: &ChatStore, secrets: &dyn Secrets) -> Vec<ConnectionView> {
-    connections::views(store, secrets)
+/// The app's built-in connections, then the user's.
+pub fn connections_list(
+    store: &ChatStore,
+    secrets: &dyn Secrets,
+    builtins: &[Connection],
+) -> Vec<ConnectionView> {
+    connections::views(store, secrets, builtins)
 }
 
 /// Adds or replaces a connection; a non-empty `key` goes to the Keychain.
 pub fn connection_save(
     store: &ChatStore,
     secrets: &dyn Secrets,
+    builtins: &[Connection],
     connection: Connection,
     key: Option<String>,
 ) -> CmdResult<ConnectionView> {
+    connections::ensure_not_builtin(builtins, &connection.id)?;
     let saved = connections::save(store, secrets, connection, key)?;
     let has_key = saved.sign_in != SignIn::None && secrets.get(&saved.id).is_some();
     Ok(ConnectionView {
         connection: saved,
         has_key,
+        builtin: false,
     })
 }
 
-pub fn connection_delete(store: &ChatStore, secrets: &dyn Secrets, id: &str) -> CmdResult<()> {
+pub fn connection_delete(
+    store: &ChatStore,
+    secrets: &dyn Secrets,
+    builtins: &[Connection],
+    id: &str,
+) -> CmdResult<()> {
+    connections::ensure_not_builtin(builtins, id)?;
     connections::delete(store, secrets, id)
 }
 

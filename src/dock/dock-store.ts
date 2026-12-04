@@ -9,6 +9,7 @@ import {
   type DockState,
   type DockTab,
   ensureLocked,
+  ensurePinned,
   findTab,
   groupIds,
   type IsLocked,
@@ -33,6 +34,14 @@ export interface DockOptions {
    * top (see `ensureLocked`). Match them to the tools' `locked` flag.
    */
   locked?: DockTab[];
+  /**
+   * Pinned tabs (e.g. an app's primary view; match them to the tools'
+   * `pinned` flag). A pinned tab can't be closed: closing its window closes
+   * only the window's other tabs. It still moves and splits like any tab. On
+   * load each one missing from a saved dock is put back first in the active
+   * window (see `ensurePinned`).
+   */
+  pinned?: DockTab[];
 }
 
 /** What openTool needs to know about a tool. */
@@ -46,6 +55,8 @@ export interface DockStore {
   getState(): DockState;
   /** Whether a tool's windows are locked (from `DockOptions.locked`). */
   isLocked(toolId: string): boolean;
+  /** Whether a tool's tabs are pinned (from `DockOptions.pinned`). */
+  isPinned(toolId: string): boolean;
   subscribe(listener: () => void): () => void;
   /** Opens a tool as a new tab (or focuses its tab, for single-instance tools). Returns the tab id. */
   openTool(tool: ToolRef, options?: { data?: unknown; groupId?: string }): string;
@@ -94,6 +105,9 @@ export function createDock(options: DockOptions): DockStore {
     const unlocked = groupIds(state).find((id) => !isGroupLocked(state, id, isLocked));
     if (unlocked) state = { ...state, layout: setActive(state.layout, unlocked) };
   }
+  const pinnedTools = new Set((options.pinned ?? []).map((t) => t.tool));
+  const isPinned = (toolId: string) => pinnedTools.has(toolId);
+  if (options.pinned?.length) state = ensurePinned(state, options.pinned);
   const listeners = new Set<() => void>();
   let recent = [state.layout.activeId];
   const apply = (next: DockState) => {
@@ -114,6 +128,7 @@ export function createDock(options: DockOptions): DockStore {
   return {
     getState: () => state,
     isLocked,
+    isPinned,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -145,12 +160,25 @@ export function createDock(options: DockOptions): DockStore {
       apply(activateTab(state, existing.tab.id));
       return true;
     },
-    closeTab: (tabId) => apply(closeTab(state, tabId, isLocked)),
+    closeTab: (tabId) => {
+      if (findTab(state, (t) => t.id === tabId && isPinned(t.tool))) return;
+      apply(closeTab(state, tabId, isLocked));
+    },
     setTabData: (tabId, data) => apply(setTabData(state, tabId, data)),
     moveTab: (tabId, groupId, index) => apply(moveTab(state, tabId, groupId, index, isLocked)),
     splitTab: (tabId, edge, targetGroupId) =>
       apply(splitTab(state, tabId, edge, newDockId("group"), targetGroupId, isLocked)),
-    closeGroup: (groupId) => apply(closeGroup(state, groupId, isLocked)),
+    // A window with a pinned tab keeps it: only its other tabs close.
+    closeGroup: (groupId) => {
+      const tabs = state.groups[groupId]?.tabs ?? [];
+      if (!tabs.some((t) => isPinned(t.tool))) {
+        apply(closeGroup(state, groupId, isLocked));
+        return;
+      }
+      let next = state;
+      for (const tab of tabs) if (!isPinned(tab.tool)) next = closeTab(next, tab.id, isLocked);
+      apply(next);
+    },
     // A locked window never becomes the active group, so tools open beside it.
     activateGroup: (groupId) => {
       const { layout } = state;

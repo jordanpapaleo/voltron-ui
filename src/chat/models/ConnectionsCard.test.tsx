@@ -160,6 +160,53 @@ it("rows show the agent and status; a saved key is never shown", async () => {
   expect(screen.getByRole("checkbox", { name: "xAI: Grok 5" })).toBeChecked();
 });
 
+it("a built-in connection is marked, has no Edit, and lists its models", async () => {
+  backend.handle("connectionsList", async () => [
+    {
+      ...saved(
+        {
+          id: "app-gateway",
+          name: "App gateway",
+          baseUrl: "http://localhost:4000/anthropic",
+          signIn: "none",
+          models: [],
+          preset: null,
+        },
+        false,
+      ),
+      builtin: true,
+    },
+    saved(),
+  ]);
+  renderCard();
+  const row = await screen.findByRole("listitem", { name: "App gateway" });
+  expect(within(row).getByText("Built in")).toBeInTheDocument();
+  expect(await within(row).findByText("Reachable · 3 models")).toBeInTheDocument();
+  expect(within(row).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  const other = screen.getByRole("listitem", { name: "OpenRouter" });
+  expect(within(other).queryByText("Built in")).not.toBeInTheDocument();
+  expect(within(other).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+});
+
+it("an unreachable built-in connection shows why, and no picker offers it", async () => {
+  backend.handle("connectionsList", async () => [
+    {
+      ...saved({ id: "app-gateway", name: "App gateway", signIn: "none", models: [] }, false),
+      builtin: true,
+    },
+  ]);
+  backend.handle("connectionTest", async () => ({
+    reachable: false,
+    models: [],
+    error: "Couldn't reach http://localhost:4000/anthropic. Check that it's running.",
+  }));
+  renderCard();
+  const row = await screen.findByRole("listitem", { name: "App gateway" });
+  expect(await within(row).findByText(/Check that it's running/)).toBeInTheDocument();
+  const options = buildModelOptions(modelSources(backend).getState());
+  expect(options.some((o) => o.value.endsWith("|app-gateway"))).toBe(false);
+});
+
 it("an unreachable connection shows its error", async () => {
   backend.handle("connectionsList", async () => [saved()]);
   backend.handle("connectionTest", async () => ({

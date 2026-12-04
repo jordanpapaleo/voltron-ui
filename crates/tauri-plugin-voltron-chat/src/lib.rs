@@ -304,7 +304,7 @@ fn connections_list(
     chats: State<'_, Chats>,
     support: State<'_, Support>,
 ) -> Vec<connections::ConnectionView> {
-    handlers::connections_list(&chats.1, &*support.secrets)
+    handlers::connections_list(&chats.1, &*support.secrets, &chats.0.builtin_connections())
 }
 
 #[tauri::command(async)]
@@ -314,7 +314,13 @@ fn connection_save(
     connection: connections::Connection,
     key: Option<String>,
 ) -> CmdResult<connections::ConnectionView> {
-    handlers::connection_save(&chats.1, &*support.secrets, connection, key)
+    handlers::connection_save(
+        &chats.1,
+        &*support.secrets,
+        &chats.0.builtin_connections(),
+        connection,
+        key,
+    )
 }
 
 #[tauri::command(async)]
@@ -323,7 +329,12 @@ fn connection_delete(
     support: State<'_, Support>,
     id: String,
 ) -> CmdResult<()> {
-    handlers::connection_delete(&chats.1, &*support.secrets, &id)
+    handlers::connection_delete(
+        &chats.1,
+        &*support.secrets,
+        &chats.0.builtin_connections(),
+        &id,
+    )
 }
 
 #[tauri::command(async)]

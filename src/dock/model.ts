@@ -427,6 +427,27 @@ export function ensureLocked(state: DockState, locked: DockTab[], size = 0.1): D
   return next;
 }
 
+/**
+ * Makes sure each pinned tab's tool has a tab: a missing one is put back first
+ * in the active window (and made active there only when the window was
+ * empty). Matched by tool, so a saved tab with another id counts. Unchanged
+ * state is returned as is.
+ */
+export function ensurePinned(state: DockState, pinned: DockTab[]): DockState {
+  let next = state;
+  for (const wanted of [...pinned].reverse()) {
+    if (findTab(next, (t) => t.tool === wanted.tool || t.id === wanted.id)) continue;
+    const groupId = next.groups[next.layout.activeId] ? next.layout.activeId : groupIds(next)[0];
+    const group = next.groups[groupId];
+    if (!group) continue;
+    next = withGroup(next, groupId, {
+      tabs: [wanted, ...group.tabs],
+      activeTabId: group.activeTabId ?? wanted.id,
+    });
+  }
+  return next;
+}
+
 function validGroup(raw: unknown, seen: Set<string>): DockGroup | null {
   if (!raw || typeof raw !== "object") return null;
   const data = raw as Record<string, unknown>;

@@ -160,6 +160,8 @@ export interface Connection {
 export interface ConnectionView {
   connection: Connection;
   hasKey: boolean;
+  /** Supplied by the app (e.g. Compass's gateway): listed first, never edited or removed. */
+  builtin?: boolean;
 }
 
 /** An address to test before saving; without `key` the saved key of `id` is used. */

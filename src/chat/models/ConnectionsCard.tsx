@@ -2,6 +2,8 @@
 // ChatGPT logins (gateways, OpenRouter, xAI, local servers, …). Each runs in
 // the agent that speaks its API: Claude Code or Codex. Ported from Forge; the
 // list is the backend's shared model sources, so saving updates every picker.
+// An app's built-in connections are marked and can't be edited; one that's
+// unreachable shows why here, and its models leave the pickers until it's back.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatBackend } from "../backend";
 import { agentFor, modelSources } from "../model-options";
@@ -58,6 +60,7 @@ export function ConnectionsCard({
               <li key={c.id} aria-label={c.name} className="flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{c.name}</span>
+                  {v.builtin && <span className="text-[12px] vt-muted">Built in</span>}
                   <span className="text-[12px] vt-muted">via {agentFor(c.style)}</span>
                   <span className="ml-auto flex items-center gap-2 text-[12px]">
                     {!check ? (
@@ -74,7 +77,7 @@ export function ConnectionsCard({
                       </>
                     )}
                   </span>
-                  {editing === null && (
+                  {editing === null && !v.builtin && (
                     <button type="button" className="btn btn-xs" onClick={() => setEditing(c.id)}>
                       Edit
                     </button>

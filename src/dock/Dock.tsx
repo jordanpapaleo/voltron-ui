@@ -27,6 +27,8 @@ export interface DockTool extends ToolMenuItem {
   multiple?: boolean;
   /** A fixed window (see ToolDefinition.locked). */
   locked?: true;
+  /** Its tab can't be closed and isn't offered in "+" (see ToolDefinition.pinned). */
+  pinned?: true;
   /** A reusable tool draws its own tabs (see ToolDefinition); otherwise the Dock's children do. */
   render?: ToolDefinition["render"];
   onClose?: ToolDefinition["onClose"];
@@ -124,6 +126,10 @@ export function Dock({
     dock.isLocked(toolId) || toolById.get(toolId)?.locked === true;
   const lockedGroup = (groupId: string) =>
     state.groups[groupId]?.tabs.some((t) => isLockedTool(t.tool)) ?? false;
+  // Pinned tabs: the store keeps them; a tool's own flag only hides more.
+  const isPinnedTool = (toolId: string) =>
+    dock.isPinned(toolId) || toolById.get(toolId)?.pinned === true;
+  const isPinnedTab = (tab: DockTab) => isPinnedTool(tab.tool);
   // Locked windows at the top and bottom of the stack size to their content;
   // the other windows share the rest of the height by ratio.
   const edges = contentSizedEdges(state, isLockedTool);
@@ -153,7 +159,9 @@ export function Dock({
     const stacked = hasEdges || rectOf(groupId).height < 1;
     return compact && stacked && state.groups[groupId]?.tabs.length === 1 ? "compact" : "full";
   };
-  const offered = tools.filter((t) => !t.locked && !dock.isLocked(t.id));
+  const offered = tools.filter(
+    (t) => !t.locked && !dock.isLocked(t.id) && !t.pinned && !dock.isPinned(t.id),
+  );
 
   const groupDrag = usePaneDrag((groupId, target) => {
     if (!lockedGroup(target.targetId)) dock.moveGroup(groupId, target.targetId, target.edge);
@@ -214,6 +222,7 @@ export function Dock({
       .find((t) => t.id === tabId);
   const closeTab = (tabId: string) => {
     const found = tabById(tabId);
+    if (found && isPinnedTab(found)) return;
     whenAllowed(found ? [found] : [], () => {
       if (found) toolById.get(found.tool)?.onClose?.(found);
       dock.closeTab(tabId);
@@ -221,11 +230,15 @@ export function Dock({
   };
   const closeGroup = (groupId: string) => {
     if (lockedGroup(groupId)) return;
-    const tabs = state.groups[groupId]?.tabs ?? [];
+    const all = state.groups[groupId]?.tabs ?? [];
+    // A pinned tab stays: only the window's other tabs are asked about and closed.
+    const pinnedHere = all.some(isPinnedTab);
+    const tabs = all.filter((t) => !isPinnedTab(t));
+    if (pinnedHere && tabs.length === 0) return;
     whenAllowed(tabs, (afterAsking) => {
-      const now = dock.getState().groups[groupId]?.tabs ?? [];
+      const now = (dock.getState().groups[groupId]?.tabs ?? []).filter((t) => !isPinnedTab(t));
       const unchanged = now.length === tabs.length && now.every((t, i) => t.id === tabs[i].id);
-      if (!afterAsking || unchanged) {
+      if (!pinnedHere && (!afterAsking || unchanged)) {
         for (const tab of tabs) toolById.get(tab.tool)?.onClose?.(tab);
         dock.closeGroup(groupId);
         return;
@@ -261,6 +274,7 @@ export function Dock({
           onPick={pick(id)}
           onCloseTab={closeTab}
           onCloseGroup={closeGroup}
+          isPinnedTab={isPinnedTab}
           emptyState={emptyState}
           headerActions={headerActions}
           dragTarget={drag.dragging?.drop?.groupId === id ? drag.dragging.drop : null}
@@ -435,6 +449,7 @@ function GroupFrame({
   onGripPointerDown,
   onCloseTab,
   onCloseGroup,
+  isPinnedTab,
 }: {
   id: string;
   state: DockState;
@@ -455,6 +470,7 @@ function GroupFrame({
   onGripPointerDown: (event: React.PointerEvent<HTMLElement>) => void;
   onCloseTab: (tabId: string) => void;
   onCloseGroup: (groupId: string) => void;
+  isPinnedTab: (tab: DockTab) => boolean;
 }) {
   const group = state.groups[id];
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -473,6 +489,8 @@ function GroupFrame({
   const only = group.tabs.length === 1 ? group.tabs[0] : null;
   const onlyView = only ? views.get(only.id) : undefined;
   const activeActions = group.activeTabId ? views.get(group.activeTabId)?.actions : undefined;
+  // Close group does something only when the window has a tab that can close.
+  const closable = group.tabs.filter((t) => !isPinnedTab(t)).length;
   const fullHeader = (
     <header className="vt-pane-header flex h-8 shrink-0 items-center gap-1 pr-1">
       {controls.grip && (
@@ -525,7 +543,7 @@ function GroupFrame({
                   <span className="vt-dock-badge">{view.badge}</span>
                 )}
               </button>
-              {controls.close && (
+              {controls.close && !isPinnedTab(tab) && (
                 <IconButton
                   size="sm"
                   label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
@@ -569,7 +587,7 @@ function GroupFrame({
           {isMax ? <CollapseIcon /> : <ExpandIcon />}
         </IconButton>
       )}
-      {controls.close && (several || group.tabs.length > 0) && (
+      {controls.close && (closable > 0 || (several && group.tabs.length === 0)) && (
         <IconButton size="sm" label="Close group" onClick={() => onCloseGroup(id)}>
           <CloseIcon />
         </IconButton>
@@ -633,7 +651,7 @@ function GroupFrame({
           {isMax ? <CollapseIcon /> : <ExpandIcon />}
         </IconButton>
       )}
-      {controls.close && (
+      {controls.close && !isPinnedTab(only) && (
         <IconButton
           size="sm"
           label={onlyView?.closeLabel ?? `Close ${onlyView?.title ?? "tab"}`}

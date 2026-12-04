@@ -156,6 +156,21 @@ export const leftDock = createDock({
 </SidePanel>
 ```
 
+### Pinned tabs (a primary view in the center)
+
+```tsx
+const PRIMARY = { id: "primary", tool: "current" };
+const centerDock = createDock({
+  storageKey: "myapp.dock.center",
+  initial: openTab(emptyDock("main"), PRIMARY),
+  pinned: [PRIMARY],
+});
+// The app tool for it: { id: "current", label: "Chat", pinned: true }
+```
+
+- **A pinned tab can't be closed**, unlike a locked window it is an ordinary tab: it has a tab strip entry, moves, splits and shares its window with other tabs. It has no close button, isn't offered in "+", and Close group on its window closes only the other tabs (asking their tools first). With only the pinned tab open, Close group is hidden, so the header shows just "+" (and the grip, unless `controls={{ grip: false }}`).
+- Give the tool `pinned: true` and pass its tab to `createDock({ pinned })`. The store refuses to close it, and on load a pinned tab missing from a saved dock is put back first in the active window (`ensurePinned`), matched by tool.
+
 ## Tools (reusable blocks) and the Terminal
 
 A tool is defined once (`ToolDefinition`: id, label, icon, `multiple`, `render(tab, context)` that returns a `<Dock.Tab>`, and an optional `onClose`). Each app lists the tools it allows in each region:
@@ -183,6 +198,94 @@ const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
 - Add `@tauri-apps/api` to `resolve.dedupe`.
 - Inline the library in Vitest: `test.server.deps.inline: [/voltron-ui\/dist/]`.
 - Stub `matchMedia` and `ResizeObserver` for xterm.
+
+## Markdown editor (`/markdown`)
+
+`@jordanpapaleo/voltron-ui/markdown` is a markdown editor with two surfaces over one text: **rendered** (TipTap rich text) and **source** (the raw markdown in a textarea). `MarkdownModeToggle` switches between them. It was ported from Helm's note editor and includes:
+- code blocks with language colouring and a language picker;
+- Mermaid diagrams, which show the diagram until **Edit source**;
+- find and replace;
+- block commands: ⌘⇧D duplicate, ⌘⇧K delete, ⌥↑ / ⌥↓ move;
+- the editor keyboard fixes;
+- the shared editor chords.
+
+The app owns loading, saving and frontmatter. The editor edits a markdown body.
+
+```tsx
+import { MarkdownEditor, MarkdownModeToggle, type MarkdownEditorHandle } from "@jordanpapaleo/voltron-ui/markdown";
+
+const ref = useRef<MarkdownEditorHandle>(null);
+<MarkdownModeToggle mode={mode} onModeChange={setMode} />
+<MarkdownEditor
+  key={doc.id}                      // one editor per document
+  ref={ref}
+  value={doc.body}                  // read when it mounts; reload with ref.current.setMarkdown()
+  mode={mode}                       // "rendered" | "source"
+  onEdit={scheduleSave}             // dirty only; save with ref.current.getMarkdown()
+  onBlur={saveNow}                  // focus left the editor
+  readOnly={locked}
+  extensions={[MyDecorations]}      // app TipTap extensions (see the rule below)
+  onOpenLink={(href) => openUrl(href)}
+  onPasteImage={async (file) => ({ src: await saveAsset(file), alt: file.name })}
+  resolveImage={(src) => displayUrl(src)}
+  find={{ open, expanded, allowReplace, onExpand, onClose }}
+  slots={{ toolbar, before, after, footer, overlay }}
+/>
+```
+
+Other props:
+- `onChange(markdown)` delivers the whole body on every edit. It serializes on every keystroke, so prefer `onEdit` with `getMarkdown()`.
+- `placeholder`, `label`, `className` and `contentClassName` are also available.
+- Giving `onModeChange` shows a built-in toggle at the end of the toolbar row.
+
+The handle:
+- `mode`, `editor` (TipTap, rendered mode only) and `textarea` (source mode only);
+- `getMarkdown()` and `setMarkdown(text)`;
+- `focus()`, which keeps the current selection;
+- `getCursorTextOffset()` / `setCursorTextOffset(offset)`;
+- `getScrollFraction()` / `setScrollFraction(fraction)`.
+
+**Text contract:**
+- **Edits only.** `onEdit` and `onChange` fire only for user edits. A load (mount, a new `value`, `setMarkdown`), a selection, a mode switch and a read-only change never fire them.
+- **No edit, same bytes.** With no edit, `getMarkdown()` and the source text are the loaded text, byte for byte.
+  - An edit undone back to the loaded document reports the loaded bytes again.
+  - After a real edit, the whole body is re-serialized: `*` bullets become `-`, extra blank lines become NBSP paragraphs.
+- **Lazy text.** `getMarkdown()` serializes on demand and caches the result until the next edit.
+- **Loads are not undoable.** ⌘Z after a reload never brings the old text back.
+- **CRLF in, CRLF out.** A CRLF body is edited as LF and reported with CRLF.
+- **`value` is for real reloads.** A `value` equal to the current text, or to any text the editor reported since the last load (a late save echo), is ignored. Anything else replaces the text. Keep `value` stable per document and use `setMarkdown` for explicit reloads.
+- **Mode switches keep everything.** Switching keeps edits, the caret (as a text offset) and the reading position (as a scroll fraction).
+
+**Links and images:**
+- Links never navigate the page. `onOpenLink(href)` is called on ⌘/Ctrl-click while editable, or on any click while read-only. Route it through your opener; in Tauri, the webview must not navigate.
+- Remote `http(s)` images load when a document opens. Use `resolveImage` to rewrite or block them for untrusted files.
+
+**Extension rule:** app extensions (`extensions`) may add decorations, plugins and keymaps. They must not add nodes, marks or markdown specs, or a no-edit round trip stops being byte-identical. They are read when the rendered surface mounts.
+
+**Dependencies and dedupe:**
+- TipTap, `tiptap-markdown`, `markdown-it`, `markdown-it-task-lists`, `lowlight`, `mermaid` and `dompurify` are optional **peer dependencies**. Install them in the app at the versions in `package.json`.
+- The app's extensions must share the editor's single copy of `@tiptap/core` and ProseMirror. An app that links Voltron (`file:../voltron-ui`) must add these to Vite `resolve.dedupe`:
+  - `@tiptap/core`, `@tiptap/pm`, `@tiptap/react`, `@tiptap/starter-kit`;
+  - the `@tiptap/extension-*` packages the entry imports;
+  - `tiptap-markdown`, `markdown-it`, `markdown-it-task-lists`, `lowlight`, `mermaid`, `dompurify`;
+  - `prosemirror-model`, `prosemirror-state`, `prosemirror-view`, `prosemirror-transform`, `prosemirror-markdown` (1.14.x, the version the library tests).
+- **Pin `markdown-it` to 14.1.x**, for example with `"overrides": { "markdown-it": "14.1.1" }`. 14.3 parses NBSP-only paragraphs as text, which shifts the caret mapping and the blank-line placeholders. The smartquotes advisory against these versions needs `typographer`, which `tiptap-markdown` never enables.
+- Mermaid is loaded on the first diagram, with a dynamic `import()`. A diagram's `%%{init}%%` cannot change its theme or inject CSS.
+
+**In the `code` Editor tool:** `.md` and `.markdown` files open in `MarkdownEditor`, rendered by default, with `MarkdownModeToggle` in the Editor header. The tab remembers the mode (`EditorTabData.markdownMode`).
+- **Lazy loading.** The `code` entry imports `/markdown` with a dynamic `import()` only, so apps that open no markdown never load TipTap.
+- **Behaviour carries over.** ⌘S, the version check and conflict flow, the unsaved dot and registry, refresh reloads (not undoable), CRLF and read-only reasons work as for code files.
+- **Links** open through `CodeBackend.openUrl`.
+- **Images** that point at files load through the optional `CodeBackend.fileAssetUrl(absolutePath)`, for example Tauri's `convertFileSrc` with the folder in the asset scope. Without it, only URL images (`https:`, `data:`) show.
+- **Peers.** An app that opens markdown files needs the markdown peers installed and deduped (see above).
+
+**Shortcuts:** each editor registers itself. To deliver the chords from a native menu, call `applyEditorShortcut(id)`, and call `installEditorShortcutListener()` once. The chords are listed in `EDITOR_SHORTCUTS`.
+
+**Styling:**
+- Classes are `vt-md-*`, and the text uses `.vt-text`, the shared typography variables.
+- Override the padding with `--vt-md-padding`.
+- Prose rules use `:where()` in `@layer components`, so an app's own prose styles win.
+- Building blocks are exported too: `markdownExtensions`, `richCodeBlock`, `MermaidPreview`, `MermaidThemeOverride` (for a print theme), `FindReplaceBar`, and the cursor and scroll helpers.
 
 ## Back/Forward history
 

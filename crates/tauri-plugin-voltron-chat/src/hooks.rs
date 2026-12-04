@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use crate::connections::Connection;
 use crate::store::Chat;
 
 /// A tool server (MCP over stdio): `(name, argv, env)`, `argv[0]` the command.
@@ -54,6 +55,14 @@ pub trait ChatHooks: Send + Sync {
 
     /// The chat was deleted (its process is already closed).
     fn chat_deleted(&self, _chat: &Chat) {}
+
+    /// Connections the app itself provides (Compass: its local gateway).
+    /// They are listed before the user's in Settings › Models and the model
+    /// pickers, can't be edited or removed, and exist only in this app.
+    /// Asked for on every list and launch, so keep it cheap.
+    fn builtin_connections(&self) -> Vec<Connection> {
+        Vec::new()
+    }
 }
 
 /// No extras: each chat runs in its own folders.

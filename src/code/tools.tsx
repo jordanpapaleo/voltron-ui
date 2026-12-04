@@ -176,6 +176,8 @@ export function editorTool(options: EditorToolOptions): ToolDefinition {
             {...rest}
             scope={scope}
             file={file}
+            markdownMode={file.markdownMode}
+            onMarkdownModeChange={(markdownMode) => context.setData({ ...file, markdownMode })}
             onDirtyChange={(dirty) => {
               setUnsaved(tab.id, dirty ? file.path : null);
               // Editing keeps a preview tab.

@@ -36,6 +36,13 @@ export interface ToolDefinition {
    * pass its tab to `createDock({ locked })`, which enforces it.
    */
   locked?: true;
+  /**
+   * The app's primary view (e.g. Forge's current chat): its tab has no close
+   * button, isn't in "+", and closing its window closes only the other tabs.
+   * Also pass its tab to `createDock({ pinned })`, which enforces it and puts
+   * it back when a saved dock lacks it.
+   */
+  pinned?: true;
   /** Draws one tab: return a <Dock.Tab>. */
   render(tab: DockTab, context: ToolContext): ReactElement<DockTabProps>;
   /** Called when one of its tabs is closed (× or its group closed). */

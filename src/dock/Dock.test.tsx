@@ -1011,3 +1011,84 @@ describe("controls", () => {
     );
   });
 });
+
+describe("pinned tabs", () => {
+  const primary = { id: "primary", tool: "main" };
+  const PINNED_TOOLS: DockTool[] = [
+    { id: "main", label: "Main", pinned: true },
+    { id: "terminal", label: "Terminal", multiple: true },
+  ];
+  function pinnedSetup(tools: DockTool[] = PINNED_TOOLS) {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-pinned-ui",
+      initial: {
+        ...emptyDock("main"),
+        groups: { main: { tabs: [primary], activeTabId: "primary" } },
+      },
+      pinned: [primary],
+    });
+    render(
+      <Dock dock={dock} tools={tools}>
+        {(tab) => (
+          <Dock.Tab title={tab.tool === "main" ? "Primary" : "Shell"}>
+            <p>{tab.id}</p>
+          </Dock.Tab>
+        )}
+      </Dock>,
+    );
+    return dock;
+  }
+  const buttonNames = () =>
+    within(groups()[0])
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+
+  it("alone, its window shows only the + (no close, split, expand)", () => {
+    pinnedSetup();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Primary"]);
+    const names = buttonNames();
+    expect(names).toContain("Add tool");
+    for (const name of ["Close Primary", "Close group", "Split right", "Expand group"]) {
+      expect(names).not.toContain(name);
+    }
+  });
+
+  it("is not offered in +", async () => {
+    pinnedSetup();
+    await userEvent.click(screen.getByRole("button", { name: "Add tool" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Terminal"]);
+  });
+
+  it("beside other tabs: they can close, it can't; Close group closes only them", async () => {
+    const onClose = vi.fn();
+    const confirmClose = vi.fn(() => true);
+    const dock = pinnedSetup([
+      PINNED_TOOLS[0],
+      { ...PINNED_TOOLS[1], onClose, confirmClose } as DockTool,
+    ]);
+    await addTool("Terminal");
+    const names = buttonNames();
+    expect(names).toContain("Close Shell");
+    expect(names).not.toContain("Close Primary");
+    await userEvent.click(within(groups()[0]).getByRole("button", { name: "Close group" }));
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls[0][0].tool).toBe("terminal");
+    expect(tabIds(dock)).toEqual(["primary"]);
+    expect(buttonNames()).not.toContain("Close group");
+  });
+
+  it("a tool's own pinned flag hides its close even without the store option", () => {
+    localStorage.clear();
+    const dock = createDock({ storageKey: "dock-pinned-flag", initial: emptyDock("main") });
+    dock.openTab(primary);
+    render(
+      <Dock dock={dock} tools={PINNED_TOOLS}>
+        {() => <Dock.Tab title="Primary">body</Dock.Tab>}
+      </Dock>,
+    );
+    expect(buttonNames()).not.toContain("Close Primary");
+    expect(buttonNames()).not.toContain("Close group");
+  });
+});

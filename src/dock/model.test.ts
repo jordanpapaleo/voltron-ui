@@ -6,6 +6,7 @@ import {
   type DockState,
   emptyDock,
   ensureLocked,
+  ensurePinned,
   findTab,
   groupIds,
   isGroupLocked,
@@ -483,5 +484,25 @@ describe("contentSizedEdges", () => {
     expect(top).toEqual(["header"]);
     if (rest?.type !== "split") throw new Error("expected a split");
     expect(rest.sizes[0]).toBeCloseTo(2 / 3);
+  });
+});
+
+describe("ensurePinned", () => {
+  const primary = { id: "primary", tool: "main" };
+
+  it("puts a missing pinned tab first in the active window, keeping the active tab", () => {
+    const s = ensurePinned(three(), [primary]);
+    expect(s.groups.g1.tabs.map((t) => t.id)).toEqual(["primary", "a", "b", "c"]);
+    expect(s.groups.g1.activeTabId).toBe("c");
+  });
+
+  it("makes it active in an empty window", () => {
+    const s = ensurePinned(emptyDock("g1"), [primary]);
+    expect(s.groups.g1).toEqual({ tabs: [primary], activeTabId: "primary" });
+  });
+
+  it("matches by tool, so a saved tab with another id counts, and leaves state unchanged", () => {
+    const s = openTab(three(), { id: "old", tool: "main" });
+    expect(ensurePinned(s, [primary])).toBe(s);
   });
 });

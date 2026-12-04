@@ -123,6 +123,26 @@ fn an_http_error_is_unreachable() {
 }
 
 #[test]
+fn an_unreachable_keyless_endpoint_does_not_ask_about_a_key() {
+    let (url, _) = serve("500 Internal Server Error", "{}");
+    let error = check(&draft(&url, ApiStyle::Anthropic, SignIn::None), None, PATH)
+        .error
+        .unwrap();
+    assert!(error.contains("Couldn't reach"), "{error}");
+    assert!(error.contains("running"), "{error}");
+    assert!(!error.contains("key"), "{error}");
+    let (url, _) = serve("500 Internal Server Error", "{}");
+    let error = check(
+        &draft(&url, ApiStyle::Openai, SignIn::Bearer),
+        Some("k"),
+        PATH,
+    )
+    .error
+    .unwrap();
+    assert!(error.contains("the key"), "{error}");
+}
+
+#[test]
 fn an_empty_listing_is_reported() {
     let (url, _) = serve("200 OK", r#"{"data":[]}"#);
     let status = check(&draft(&url, ApiStyle::Openai, SignIn::None), None, PATH);

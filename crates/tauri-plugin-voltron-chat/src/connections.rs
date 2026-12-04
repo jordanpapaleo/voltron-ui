@@ -3,6 +3,10 @@
 //! data — name, API style, address, sign-in and the models to offer — saved
 //! in settings; its key lives in the Keychain (`secrets`). Chats without a
 //! connection use the agent's own login, unchanged.
+//!
+//! An app may also offer built-in connections (`ChatHooks::builtin_connections`,
+//! e.g. Compass's own gateway): listed first, never saved, edited or removed,
+//! and only in that app.
 
 use std::process::Command;
 use std::time::Duration;
@@ -74,6 +78,8 @@ pub struct Connection {
 pub struct ConnectionView {
     pub connection: Connection,
     pub has_key: bool,
+    /// Supplied by the app, not the user: it can't be edited or removed.
+    pub builtin: bool,
 }
 
 /// An address to test before saving. `key` is a newly typed key; without one
@@ -216,14 +222,47 @@ pub fn delete(store: &dyn SettingsStore, secrets: &dyn Secrets, id: &str) -> Res
     secrets.delete(id)
 }
 
-pub fn views(store: &dyn SettingsStore, secrets: &dyn Secrets) -> Vec<ConnectionView> {
-    list(store)
+/// The app's built-in connections first, then the user's (a saved one
+/// sharing a built-in's id is hidden by it).
+pub fn views(
+    store: &dyn SettingsStore,
+    secrets: &dyn Secrets,
+    builtins: &[Connection],
+) -> Vec<ConnectionView> {
+    let own = builtins.iter().cloned().map(|c| ConnectionView {
+        connection: c,
+        has_key: false,
+        builtin: true,
+    });
+    let saved = list(store)
         .into_iter()
+        .filter(|c| !builtins.iter().any(|b| b.id == c.id))
         .map(|c| ConnectionView {
             has_key: c.sign_in != SignIn::None && secrets.get(&c.id).is_some(),
             connection: c,
-        })
-        .collect()
+            builtin: false,
+        });
+    own.chain(saved).collect()
+}
+
+/// The connection a chat runs on: a built-in, else a saved one.
+pub fn resolve(store: &dyn SettingsStore, builtins: &[Connection], id: &str) -> Option<Connection> {
+    builtins
+        .iter()
+        .find(|c| c.id == id)
+        .cloned()
+        .or_else(|| get(store, id))
+}
+
+/// Refuses to change or remove a built-in connection.
+pub fn ensure_not_builtin(builtins: &[Connection], id: &str) -> Result<(), String> {
+    match builtins.iter().find(|c| c.id == id) {
+        Some(c) => Err(format!(
+            "{} is built in to this app, so it can't be changed or removed.",
+            c.name
+        )),
+        None => Ok(()),
+    }
 }
 
 /// v0.2.0 kept one gateway address; it becomes connection `gateway` with the
@@ -353,7 +392,7 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && !id.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// A model listing (`{data:[…]}`), newest first.
+/// A model listing (`{data:[…]}`), newest first (undated: as listed).
 pub fn parse_models(json: &str) -> Result<Vec<ConnectionModel>, String> {
     let listing: Listing = serde_json::from_str(json)
         .map_err(|_| "The endpoint sent an unexpected reply.".to_string())?;
@@ -386,7 +425,9 @@ pub fn parse_models(json: &str) -> Result<Vec<ConnectionModel>, String> {
     if entries.is_empty() {
         return Err("The endpoint lists no models.".into());
     }
-    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    // Newest first; entries without a date keep the endpoint's own order
+    // (a stable sort), so a server can put its preferred model first.
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
     Ok(entries.into_iter().map(|(_, m)| m).collect())
 }
 
@@ -452,9 +493,11 @@ pub fn check(draft: &ConnectionDraft, key: Option<&str>, path_env: &str) -> Conn
     let body = voltron_env::output_with_timeout(&mut cmd, Duration::from_secs(12));
     let _ = std::fs::remove_dir_all(&dir);
     let Some(body) = body else {
-        return fail(format!(
-            "Couldn't reach {base}. Check the address, the key, and your network or VPN."
-        ));
+        return fail(if draft.sign_in == SignIn::None {
+            format!("Couldn't reach {base}. Check that it's running and the address is right.")
+        } else {
+            format!("Couldn't reach {base}. Check the address, the key, and your network or VPN.")
+        });
     };
     match parse_models(&body) {
         Ok(models) => ConnectionCheck {
@@ -665,6 +708,21 @@ mod tests {
     }
 
     #[test]
+    fn an_undated_listing_keeps_the_endpoints_order() {
+        let gateway = r#"{"data":[
+            {"type":"model","id":"compass/auto","display_name":"Auto"},
+            {"type":"model","id":"claude-sonnet-5","display_name":"Claude Sonnet 5"},
+            {"type":"model","id":"claude-haiku-4-5","display_name":"Claude Haiku 4.5"}
+        ]}"#;
+        let ids: Vec<String> = parse_models(gateway)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, ["compass/auto", "claude-sonnet-5", "claude-haiku-4-5"]);
+    }
+
+    #[test]
     fn empty_bad_ids_or_garbage_are_errors() {
         assert!(parse_models(r#"{"data":[]}"#)
             .unwrap_err()
@@ -796,7 +854,7 @@ mod tests {
             Some("sk-v".into()),
         )
         .unwrap();
-        let v = views(&store, &secrets);
+        let v = views(&store, &secrets, &[]);
         assert!(v[0].has_key);
         assert!(!serde_json::to_string(&v).unwrap().contains("sk-v"));
     }

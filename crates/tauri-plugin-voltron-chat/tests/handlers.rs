@@ -268,18 +268,65 @@ fn connection(name: &str) -> tauri_plugin_voltron_chat::connections::Connection 
 fn connections_are_saved_listed_and_deleted_with_their_keys() {
     let (_d, s) = store();
     let secrets = MemorySecrets::default();
-    let saved = h::connection_save(&s, &secrets, connection("Gateway"), Some("k1".into())).unwrap();
+    let saved =
+        h::connection_save(&s, &secrets, &[], connection("Gateway"), Some("k1".into())).unwrap();
     assert!(saved.has_key);
     assert_eq!(secrets.get(&saved.connection.id).as_deref(), Some("k1"));
-    let list = h::connections_list(&s, &secrets);
+    let list = h::connections_list(&s, &secrets, &[]);
     assert_eq!(list.len(), 1);
     assert!(list[0].has_key);
     let v = serde_json::to_string(&list).unwrap();
     assert!(!v.contains("k1"));
-    h::connection_delete(&s, &secrets, &saved.connection.id).unwrap();
-    assert!(h::connections_list(&s, &secrets).is_empty());
+    h::connection_delete(&s, &secrets, &[], &saved.connection.id).unwrap();
+    assert!(h::connections_list(&s, &secrets, &[]).is_empty());
     assert!(secrets.get(&saved.connection.id).is_none());
-    assert!(h::connection_save(&s, &secrets, connection("  "), None).is_err());
+    assert!(h::connection_save(&s, &secrets, &[], connection("  "), None).is_err());
+}
+
+fn builtin() -> tauri_plugin_voltron_chat::connections::Connection {
+    serde_json::from_value(json!({
+        "id": "app-gateway", "name": "App gateway", "style": "anthropic",
+        "baseUrl": "http://localhost:4000/anthropic", "signIn": "none"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn builtin_connections_are_listed_first_marked_and_cannot_be_changed_or_removed() {
+    let (_d, s) = store();
+    let secrets = MemorySecrets::default();
+    let builtins = [builtin()];
+    let saved = h::connection_save(
+        &s,
+        &secrets,
+        &builtins,
+        connection("Mine"),
+        Some("k1".into()),
+    )
+    .unwrap();
+    assert!(!saved.builtin);
+    let list = h::connections_list(&s, &secrets, &builtins);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].connection, builtin());
+    assert!(list[0].builtin);
+    assert!(!list[0].has_key);
+    assert_eq!(list[1].connection.name, "Mine");
+    assert!(!list[1].builtin);
+    let json = serde_json::to_value(&list).unwrap();
+    assert_eq!(json[0]["builtin"], json!(true));
+
+    let mut edited = builtin();
+    edited.base_url = "https://elsewhere.example.com".into();
+    let err = h::connection_save(&s, &secrets, &builtins, edited, None).unwrap_err();
+    assert!(err.contains("built in"), "{err}");
+    let err = h::connection_delete(&s, &secrets, &builtins, "app-gateway").unwrap_err();
+    assert!(err.contains("built in"), "{err}");
+    assert_eq!(
+        h::connections_list(&s, &secrets, &builtins)[0].connection,
+        builtin()
+    );
+    // Nothing of it was written to the app's saved connections.
+    assert_eq!(h::connections_list(&s, &secrets, &[]).len(), 1);
 }
 
 #[test]

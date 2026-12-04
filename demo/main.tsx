@@ -35,6 +35,7 @@ import {
   useHistoryShortcuts,
   usePanelLayout,
 } from "../src";
+import { MarkdownEditor, type MarkdownMode, MarkdownModeToggle } from "../src/markdown";
 import "./demo.css";
 
 // Shared Settings › Typography: applied at boot, before the first render.
@@ -252,6 +253,54 @@ function DemoSettings({
   );
 }
 
+const NOTE = `# Shared markdown editor
+
+Rendered by default; the toggle switches to the **raw markdown**. Links like [[Another Note]] stay plain text without an app extension, and #tags too.
+
+- [ ] Try a task
+- [x] Switch modes: edits are kept
+
+\`\`\`ts
+const answer: number = 42;
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+    Rendered <--> Source
+\`\`\`
+
+| Mode | Surface |
+| --- | --- |
+| Rendered | TipTap |
+| Source | textarea |
+`;
+
+/** Helm's note view, as an app would wire it: the app owns the text and the mode. */
+function NoteEditorDemo() {
+  const [mode, setMode] = useState<MarkdownMode>("rendered");
+  const [edited, setEdited] = useState(false);
+  // The safe pattern: `value` is read once per document (a constant here; an app
+  // keys the editor per document), edits are flagged with `onEdit`, and the text
+  // is read with `getMarkdown()` when it is saved.
+  return (
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-12 pt-4">
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">
+          Shared markdown editor{edited ? " •" : ""}
+        </h1>
+        <MarkdownModeToggle mode={mode} onModeChange={setMode} />
+      </div>
+      <MarkdownEditor
+        value={NOTE}
+        onEdit={() => setEdited(true)}
+        mode={mode}
+        placeholder="Start writing…"
+        className="min-h-0 flex-1"
+      />
+    </div>
+  );
+}
+
 function Dot() {
   return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
 }
@@ -341,7 +390,7 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
                 onPreview={setListPreview}
                 onCommit={setListWidth}
               />
-              <div className="min-w-0 flex-1 overflow-y-auto p-6">Editor</div>
+              <NoteEditorDemo />
             </>
           ) : (
             <p>

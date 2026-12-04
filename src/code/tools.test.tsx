@@ -185,8 +185,8 @@ describe("Files and Editor", () => {
         ? [{ name: "app.ts", relPath: "src/app.ts", isDir: false, ignored: false }]
         : [
             { name: "src", relPath: "src", isDir: true, ignored: false },
-            { name: "a.md", relPath: "a.md", isDir: false, ignored: false },
-            { name: "b.md", relPath: "b.md", isDir: false, ignored: false },
+            { name: "a.txt", relPath: "a.txt", isDir: false, ignored: false },
+            { name: "b.txt", relPath: "b.txt", isDir: false, ignored: false },
           ],
     );
     backend.handle("filePreview", (_f, path) => ({
@@ -228,7 +228,7 @@ describe("Files and Editor", () => {
 
   it("the first click opens an Editor split right of the tree, as a preview tab", async () => {
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     const groups = groupIds(dock.getState());
     expect(groups).toHaveLength(2);
     expect(dock.getState().layout.root).toMatchObject({ type: "split", direction: "row" });
@@ -237,70 +237,70 @@ describe("Files and Editor", () => {
     expect(dock.getState().groups[editor].tabs[0].data).toEqual({
       scopeId: "w1",
       folderId: "f1",
-      path: "a.md",
+      path: "a.txt",
       preview: true,
     });
-    const tab = await screen.findByRole("tab", { name: "a.md" });
+    const tab = await screen.findByRole("tab", { name: "a.txt" });
     expect(tab).toHaveAttribute("data-preview", "true");
-    await vi.waitFor(() => expect(editorText()).toBe("# a.md"));
+    await vi.waitFor(() => expect(editorText()).toBe("# a.txt"));
   });
 
   it("the next click replaces the preview tab", async () => {
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     const [first] = editorTabs(dock);
-    await click(/b\.md/);
+    await click(/b\.txt/);
     expect(editorTabs(dock).map((t) => t.id)).toEqual([first.id]);
-    expect(await screen.findByRole("tab", { name: "b.md" })).toBeInTheDocument();
-    await vi.waitFor(() => expect(editorText()).toBe("# b.md"));
+    expect(await screen.findByRole("tab", { name: "b.txt" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(editorText()).toBe("# b.txt"));
   });
 
   it("editing keeps the tab, so the next click opens a new preview", async () => {
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     await typeInEditor();
     await vi.waitFor(() =>
-      expect(screen.getByRole("tab", { name: /a\.md/ })).not.toHaveAttribute("data-preview"),
+      expect(screen.getByRole("tab", { name: /a\.txt/ })).not.toHaveAttribute("data-preview"),
     );
-    await click(/b\.md/);
+    await click(/b\.txt/);
     expect(editorTabs(dock).map((t) => editorTabData(t.data))).toEqual([
-      { scopeId: "w1", folderId: "f1", path: "a.md", preview: false },
-      { scopeId: "w1", folderId: "f1", path: "b.md", preview: true },
+      { scopeId: "w1", folderId: "f1", path: "a.txt", preview: false },
+      { scopeId: "w1", folderId: "f1", path: "b.txt", preview: true },
     ]);
   });
 
   it("a double-click keeps the file, in the tree or on the tab", async () => {
     const dock = mountBoth();
-    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.txt/ }));
     expect(editorTabData(editorTabs(dock)[0].data)?.preview).toBe(false);
-    await click(/b\.md/);
-    const tab = await screen.findByRole("tab", { name: "b.md" });
+    await click(/b\.txt/);
+    const tab = await screen.findByRole("tab", { name: "b.txt" });
     expect(tab).toHaveAttribute("data-preview", "true");
     await userEvent.dblClick(tab);
     await vi.waitFor(() =>
-      expect(screen.getByRole("tab", { name: "b.md" })).not.toHaveAttribute("data-preview"),
+      expect(screen.getByRole("tab", { name: "b.txt" })).not.toHaveAttribute("data-preview"),
     );
     expect(editorTabs(dock)).toHaveLength(2);
   });
 
   it("clicking a file that's already open focuses its tab", async () => {
     const dock = mountBoth();
-    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
-    await click(/b\.md/);
-    await click(/a\.md/);
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.txt/ }));
+    await click(/b\.txt/);
+    await click(/a\.txt/);
     expect(editorTabs(dock)).toHaveLength(2);
     const group = Object.values(dock.getState().groups).find((g) =>
       g.tabs.some((t) => t.tool === "editor"),
     );
     const active = group?.tabs.find((t) => t.id === group.activeTabId);
-    expect(editorTabData(active?.data)?.path).toBe("a.md");
+    expect(editorTabData(active?.data)?.path).toBe("a.txt");
   });
 
   it("files go to the last-used Editor window", async () => {
     const dock = mountBoth();
-    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
-    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.md/ }));
-    // Split b.md into its own Editor window, then use the first one again.
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.txt/ }));
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.txt/ }));
+    // Split b.txt into its own Editor window, then use the first one again.
     const [a, b] = editorTabs(dock);
     act(() => dock.splitTab(b.id, "bottom"));
     const groupOf = (tabId: string) =>
@@ -318,7 +318,7 @@ describe("Files and Editor", () => {
       ),
     ).toBe(aGroup);
     act(() => dock.activateGroup(bGroup));
-    await click(/a\.md/); // already open: focused where it is
+    await click(/a\.txt/); // already open: focused where it is
     expect(groupOf(a.id)).toBe(aGroup);
   });
 
@@ -326,20 +326,20 @@ describe("Files and Editor", () => {
     let answer = false;
     backend.handle("confirm", () => answer);
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     await typeInEditor();
-    const tab = await screen.findByRole("tab", { name: /a\.md/ });
+    const tab = await screen.findByRole("tab", { name: /a\.txt/ });
     expect(within(tab).getByLabelText("Unsaved changes")).toBeInTheDocument();
-    screen.getByRole("button", { name: "Close a.md" }).click();
+    screen.getByRole("button", { name: "Close a.txt" }).click();
     await vi.waitFor(() =>
       expect(backend.calls).toContainEqual({
         cmd: "confirm",
-        args: { message: "Discard unsaved changes to a.md?" },
+        args: { message: "Discard unsaved changes to a.txt?" },
       }),
     );
     expect(editorTabs(dock)).toHaveLength(1);
     answer = true;
-    screen.getByRole("button", { name: "Close a.md" }).click();
+    screen.getByRole("button", { name: "Close a.txt" }).click();
     await vi.waitFor(() => expect(editorTabs(dock)).toHaveLength(0));
   });
 
@@ -347,8 +347,8 @@ describe("Files and Editor", () => {
     let answer = false;
     backend.handle("confirm", () => answer);
     const dock = mountBoth();
-    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.md/ }));
-    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.md/ }));
+    await userEvent.dblClick(await screen.findByRole("treeitem", { name: /a\.txt/ }));
+    await userEvent.dblClick(screen.getByRole("treeitem", { name: /b\.txt/ }));
     await vi.waitFor(() => expect(document.querySelectorAll(".cm-editor")).toHaveLength(2));
     for (const dom of document.querySelectorAll(".cm-editor")) {
       const view = EditorView.findFromDOM(dom as HTMLElement) as EditorView;
@@ -358,7 +358,7 @@ describe("Files and Editor", () => {
     await userEvent.click(within(editorGroup).getByRole("button", { name: "Close group" }));
     await vi.waitFor(() =>
       expect(backend.calls.filter((c) => c.cmd === "confirm")).toEqual([
-        { cmd: "confirm", args: { message: "Discard unsaved changes to 2 files (a.md, b.md)?" } },
+        { cmd: "confirm", args: { message: "Discard unsaved changes to 2 files (a.txt, b.txt)?" } },
       ]),
     );
     expect(editorTabs(dock)).toHaveLength(2);
@@ -373,7 +373,7 @@ describe("Files and Editor", () => {
       groups: {
         main: {
           tabs: [
-            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.md" } },
+            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.txt" } },
           ],
           activeTabId: "e1",
         },
@@ -385,29 +385,49 @@ describe("Files and Editor", () => {
     expect(screen.getAllByLabelText("Unsaved changes").length).toBeGreaterThan(0);
     view.rerender(<Dock dock={dock} tools={[editorTool({ backend, scope: null })]} />);
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
-    screen.getByRole("button", { name: "Close a.md" }).click();
+    screen.getByRole("button", { name: "Close a.txt" }).click();
     await vi.waitFor(() => expect(editorTabs(dock)).toHaveLength(0));
     expect(backend.calls.some((c) => c.cmd === "confirm")).toBe(false);
   });
 
   it("a dirty preview is never replaced", async () => {
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     await typeInEditor();
-    await click(/b\.md/);
-    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.md", "b.md"]);
+    await click(/b\.txt/);
+    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("a markdown file opens rendered, and its tab remembers the source view", async () => {
+    backend.handle("filesList", () => [
+      { name: "notes.md", relPath: "notes.md", isDir: false, ignored: false },
+    ]);
+    const dock = mountBoth();
+    await click(/notes\.md/);
+    const markdown = await screen.findByRole("button", { name: "Markdown" }, { timeout: 4000 });
+    expect(screen.getByRole("button", { name: "Rich text" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(markdown);
+    await vi.waitFor(() =>
+      expect(editorTabData(editorTabs(dock)[0]?.data)?.markdownMode).toBe("source"),
+    );
+    expect(await screen.findByRole("textbox", { name: "Markdown source" })).toHaveValue(
+      "# notes.md",
+    );
   });
 
   it("closing Files leaves open files open", async () => {
     const dock = mountBoth();
-    await click(/a\.md/);
+    await click(/a\.txt/);
     screen.getByRole("button", { name: "Close Files" }).click();
     await vi.waitFor(() =>
       expect(
         Object.values(dock.getState().groups).flatMap((g) => g.tabs.map((t) => t.tool)),
       ).toEqual(["editor"]),
     );
-    expect(screen.getByRole("tab", { name: "a.md" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "a.txt" })).toBeInTheDocument();
   });
 
   it("Editor tabs reopen from saved data; a missing file says so", async () => {
@@ -420,7 +440,7 @@ describe("Files and Editor", () => {
       groups: {
         main: {
           tabs: [
-            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.md" } },
+            { id: "e1", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "a.txt" } },
             { id: "e2", tool: "editor", data: { scopeId: "w1", folderId: "f1", path: "gone.md" } },
           ],
           activeTabId: "e2",
@@ -431,7 +451,7 @@ describe("Files and Editor", () => {
     expect(
       await screen.findByText("Can't open gone.md. It may have been moved or deleted."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "a.md" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "a.txt" })).toBeInTheDocument();
   });
 
   it("an Editor opened from + says to open a file from Files", () => {
@@ -454,7 +474,7 @@ describe("Files and Editor", () => {
     act(() => {
       dock.activateTab(dock.getState().groups.main.tabs[0].id);
     });
-    await click(/a\.md/);
-    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.md"]);
+    await click(/a\.txt/);
+    expect(editorTabs(dock).map((t) => editorTabData(t.data)?.path)).toEqual(["a.txt"]);
   });
 });

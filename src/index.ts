@@ -41,6 +41,7 @@ export {
   type DockTab,
   emptyDock,
   ensureLocked,
+  ensurePinned,
   findTab,
   groupIds,
   type IsLocked,

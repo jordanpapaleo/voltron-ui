@@ -39,6 +39,15 @@ it("uses its own Editor tool id", () => {
   expect(dock.getState().groups.main.tabs[0].tool).toBe("code-editor");
 });
 
+it("keeps a markdown file's view mode in the tab data, and drops a bad one", () => {
+  expect(
+    editorTabData({ scopeId: "w", folderId: "f", path: "a.md", markdownMode: "source" }),
+  ).toMatchObject({ markdownMode: "source" });
+  expect(
+    editorTabData({ scopeId: "w", folderId: "f", path: "a.md", markdownMode: "wysiwyg" }),
+  ).not.toHaveProperty("markdownMode");
+});
+
 it("reads only well-formed tab data", () => {
   expect(editorTabData(undefined)).toBeNull();
   expect(editorTabData({ path: "a" })).toBeNull();

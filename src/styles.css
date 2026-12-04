@@ -381,4 +381,477 @@
     font-size: var(--vt-font-size);
     line-height: var(--vt-line-height);
   }
+
+  /* ── Markdown editor (the `markdown` entry) ───────────────────────────
+     Ported from Helm's editor styles. Theme variables only; text follows
+     Settings › Typography through .vt-text. Prose rules use :where() so an
+     app's own prose styles (Helm: Tailwind Typography) win. */
+  .vt-md {
+    --vt-md-padding: 1.5rem 3rem;
+    --vt-md-block: 0.75em;
+    --vt-md-list-item: 0.5em;
+    --vt-md-syntax-blend: 70%;
+    color: var(--color-base-content);
+  }
+  .vt-md-toolbar {
+    padding: 0.25rem 0.75rem;
+  }
+  .vt-md-content {
+    padding: var(--vt-md-padding);
+    color: var(--color-base-content);
+  }
+  .vt-md .ProseMirror {
+    min-height: 100%;
+    overflow-wrap: break-word;
+  }
+  .vt-md-source {
+    width: 100%;
+  }
+  .vt-md-source[readonly] {
+    cursor: default;
+  }
+
+  /* Prose: block rhythm from one spacing unit. */
+  :where(.vt-md-prose) :where(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, table) {
+    margin: 0;
+    padding-bottom: var(--vt-md-block);
+  }
+  :where(.vt-md-prose) :where(h1) {
+    font-size: 1.875em;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  :where(.vt-md-prose) :where(h2) {
+    font-size: 1.5em;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  :where(.vt-md-prose) :where(h3) {
+    font-size: 1.25em;
+    font-weight: 600;
+  }
+  :where(.vt-md-prose) :where(h4, h5, h6) {
+    font-weight: 600;
+  }
+  :where(.vt-md-prose) :where(strong, b) {
+    font-weight: 700;
+  }
+  :where(.vt-md-prose) :where(em) {
+    font-style: italic;
+    color: inherit;
+  }
+  :where(.vt-md-prose) :where(a) {
+    color: var(--color-accent);
+    text-decoration: underline;
+  }
+  :where(.vt-md-prose) :where(ul) {
+    list-style: disc;
+    padding-left: 1.5em;
+  }
+  :where(.vt-md-prose) :where(ol) {
+    list-style: decimal;
+    padding-left: 1.5em;
+  }
+  :where(.vt-md-prose) :where(li) {
+    padding-bottom: var(--vt-md-list-item);
+  }
+  :where(.vt-md-prose) :where(li:last-child, li ul, li ol, li > p, li > div > p) {
+    padding-bottom: 0;
+  }
+  :where(.vt-md-prose) :where(blockquote) {
+    border-left: 3px solid var(--color-border);
+    padding-left: 1em;
+    color: var(--color-muted);
+  }
+  :where(.vt-md-prose) :where(hr) {
+    border: none;
+    border-top: 1px solid var(--color-border);
+    margin: 1em 0;
+  }
+  :where(.vt-md-prose) :where(table) {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  :where(.vt-md-prose) :where(th, td) {
+    border: 1px solid var(--color-border);
+    padding: 0.35em 0.6em;
+    text-align: left;
+    vertical-align: top;
+  }
+  :where(.vt-md-prose) :where(th) {
+    background: var(--color-base-200);
+    font-weight: 600;
+  }
+  :where(.vt-md-prose) :where(th > p, td > p) {
+    padding-bottom: 0;
+  }
+  :where(.vt-md-prose) :where(img) {
+    max-width: 100%;
+    border-radius: 8px;
+    padding: 0.5rem 0;
+  }
+  :where(.vt-md-prose) :where(mark) {
+    background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+    color: var(--color-accent);
+    border-radius: 3px;
+    padding: 0.05em 0.2em;
+  }
+  :where(.vt-md-prose) :where(code):not(pre code) {
+    background: var(--color-base-300);
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+    font-size: 0.88em;
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+  }
+  .vt-md-prose pre {
+    margin: 0;
+    background: var(--color-base-200);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+    overflow-x: auto;
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--color-base-content);
+  }
+  .vt-md-prose pre code {
+    background: none;
+    padding: 0;
+    color: var(--color-base-content);
+    font-size: inherit;
+  }
+  .vt-md-prose p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: var(--color-muted);
+  }
+
+  /* Code blocks: language picker and Mermaid source toggle. */
+  .vt-md-code-block {
+    position: relative;
+    display: block;
+    padding-bottom: var(--vt-md-block);
+  }
+  .vt-md-code-block pre {
+    padding-top: 1.75rem !important;
+    padding-bottom: 1.75rem !important;
+  }
+  .vt-md-code-lang-bar {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.75rem;
+    z-index: 1;
+    display: flex;
+    gap: 0.75rem;
+  }
+  .vt-md-code-lang-btn {
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.7rem;
+    color: var(--color-base-content);
+    opacity: 0.35;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+    transition: opacity 0.15s;
+  }
+  .vt-md-code-lang-btn:hover {
+    opacity: 0.75;
+  }
+  .vt-md-code-lang-btn:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  .vt-md-code-lang-empty {
+    font-style: italic;
+  }
+  .vt-md-code-lang-editing {
+    position: relative;
+  }
+  .vt-md-code-lang-input {
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.7rem;
+    color: var(--color-base-content);
+    background: var(--color-base-300);
+    border: 1px solid var(--color-accent);
+    border-radius: 4px;
+    padding: 0.15em 0.4em;
+    outline: none;
+    width: 7rem;
+  }
+  .vt-md-code-lang-dropdown {
+    position: absolute;
+    top: calc(100% + 2px);
+    right: 0;
+    list-style: none;
+    margin: 0;
+    padding: 0.25rem 0;
+    background: var(--color-base-200);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    min-width: 8rem;
+    z-index: 50;
+  }
+  .vt-md-code-lang-option {
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.7rem;
+    padding: 0.25rem 0.6rem;
+    cursor: pointer;
+    color: var(--color-base-content);
+    opacity: 0.75;
+  }
+  .vt-md-code-lang-option:hover,
+  .vt-md-code-lang-option.active {
+    background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+    opacity: 1;
+  }
+  /* Hidden, not removed: ProseMirror needs the contentDOM to stay mounted. */
+  .vt-md-code-block pre.vt-md-code-collapsed {
+    position: absolute;
+    height: 0;
+    padding: 0 !important;
+    margin: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Code colouring (lowlight / highlight.js tokens), blended toward the text
+     colour so every theme, light or dark, stays readable. */
+  .vt-md .hljs-comment,
+  .vt-md .hljs-quote,
+  .vt-md .hljs-meta {
+    color: var(--color-muted);
+  }
+  .vt-md .hljs-comment,
+  .vt-md .hljs-quote {
+    font-style: italic;
+  }
+  .vt-md .hljs-keyword,
+  .vt-md .hljs-selector-tag {
+    color: color-mix(
+      in oklch,
+      var(--color-primary) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-number,
+  .vt-md .hljs-literal,
+  .vt-md .hljs-attribute {
+    color: color-mix(
+      in oklch,
+      var(--color-warning) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-string,
+  .vt-md .hljs-doctag,
+  .vt-md .hljs-symbol,
+  .vt-md .hljs-bullet,
+  .vt-md .hljs-link,
+  :where(.vt-md-prose) :where(code):not(pre code) {
+    color: color-mix(
+      in oklch,
+      var(--color-success) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-title,
+  .vt-md .hljs-section,
+  .vt-md .hljs-type {
+    color: color-mix(
+      in oklch,
+      var(--color-accent) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-variable,
+  .vt-md .hljs-template-variable,
+  .vt-md .hljs-attr,
+  .vt-md .hljs-tag,
+  .vt-md .hljs-name {
+    color: color-mix(
+      in oklch,
+      var(--color-secondary) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-built_in,
+  .vt-md .hljs-builtin-name {
+    color: color-mix(
+      in oklch,
+      var(--color-info) var(--vt-md-syntax-blend),
+      var(--color-base-content)
+    );
+  }
+  .vt-md .hljs-punctuation {
+    color: var(--color-base-content);
+  }
+
+  /* Task lists. */
+  .vt-md ul[data-type="taskList"] {
+    list-style: none;
+    padding-left: 0;
+  }
+  .vt-md ul[data-type="taskList"] li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+  .vt-md ul[data-type="taskList"] li > label {
+    flex-shrink: 0;
+    display: flex;
+    align-items: flex-start;
+  }
+  .vt-md ul[data-type="taskList"] li > div {
+    flex: 1;
+  }
+  .vt-md ul[data-type="taskList"] li > div > p {
+    margin: 0;
+    padding-bottom: 0;
+  }
+  .vt-md ul[data-type="taskList"] li[data-checked="true"] > div {
+    color: var(--color-muted);
+    text-decoration: line-through;
+  }
+  .vt-md ul[data-type="taskList"] ul[data-type="taskList"] {
+    padding-top: 0.25rem;
+    padding-bottom: 0;
+    padding-left: 1.25rem;
+  }
+  .vt-md ul[data-type="taskList"] li > label input[type="checkbox"] {
+    appearance: none;
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid var(--color-accent);
+    margin-top: 0.3em;
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .vt-md ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+    background: var(--color-accent);
+  }
+  .vt-md ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+    content: "";
+    display: block;
+    width: 0.35rem;
+    height: 0.6rem;
+    border: 2px solid var(--color-accent-content);
+    border-top: none;
+    border-left: none;
+    transform: rotate(45deg) translate(-1px, -1px);
+  }
+
+  /* Gap cursor: visible where no text can go (between two code blocks). */
+  .vt-md .ProseMirror-gapcursor {
+    display: none;
+    pointer-events: none;
+    position: absolute;
+  }
+  .vt-md .ProseMirror-gapcursor::after {
+    content: "";
+    display: block;
+    position: absolute;
+    top: -2px;
+    width: 20px;
+    border-top: 1px solid var(--color-base-content);
+    animation: vt-md-cursor-blink 1.1s steps(2, start) infinite;
+  }
+  .vt-md .ProseMirror-focused .ProseMirror-gapcursor {
+    display: block;
+  }
+
+  /* Find and replace. */
+  .vt-md-find-match {
+    background-color: color-mix(in srgb, var(--color-accent) 20%, transparent);
+    border-radius: 2px;
+  }
+  .vt-md-find-active {
+    background-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+  }
+
+  /* Mermaid diagrams. */
+  .vt-md-mermaid {
+    cursor: pointer;
+    border-radius: 6px;
+    background: var(--color-base-200);
+    padding: 1rem;
+    margin: 0.5rem 0 1rem;
+    overflow-x: auto;
+  }
+  .vt-md-mermaid-svg svg {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    height: auto;
+  }
+  .vt-md-mermaid-status {
+    font-size: 0.8rem;
+    opacity: 0.5;
+    text-align: center;
+  }
+  .vt-md-mermaid-error {
+    color: var(--color-error);
+  }
+  .vt-md-mermaid-error-title {
+    margin: 0 0 0.5rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .vt-md-mermaid-error-detail {
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.75rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Rendered / source toggle: a rounded tray; the current mode a raised pill. */
+  .vt-md-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    height: 2rem;
+    margin: 0;
+    padding: 0.125rem;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-base-200);
+    min-inline-size: 0;
+  }
+  .vt-md-mode-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.75rem;
+    padding: 0 0.5rem;
+    border-radius: 9999px;
+    color: var(--color-muted);
+    background: transparent;
+    cursor: pointer;
+  }
+  .vt-md-mode-button[aria-pressed="true"] {
+    color: var(--color-base-content);
+    background: var(--color-base-100);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--color-base-content) 18%, transparent);
+    cursor: default;
+  }
+  .vt-md-mode-button:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+  @keyframes vt-md-cursor-blink {
+    to {
+      visibility: hidden;
+    }
+  }
 }

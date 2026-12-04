@@ -14,6 +14,8 @@ export interface EditorTabData extends EditorFile {
   scopeId: string;
   /** A preview tab: the next one-click open replaces it; editing keeps it. */
   preview?: boolean;
+  /** A markdown file's view in this tab (rendered by default). */
+  markdownMode?: "rendered" | "source";
 }
 
 export const DEFAULT_EDITOR_TOOL = "editor";
@@ -25,7 +27,15 @@ export function editorTabData(data: unknown): EditorTabData | null {
   return typeof d.scopeId === "string" &&
     typeof d.folderId === "string" &&
     typeof d.path === "string"
-    ? { scopeId: d.scopeId, folderId: d.folderId, path: d.path, preview: d.preview === true }
+    ? {
+        scopeId: d.scopeId,
+        folderId: d.folderId,
+        path: d.path,
+        preview: d.preview === true,
+        ...(d.markdownMode === "rendered" || d.markdownMode === "source"
+          ? { markdownMode: d.markdownMode }
+          : {}),
+      }
     : null;
 }
 

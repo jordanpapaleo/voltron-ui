@@ -5,8 +5,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   build: {
-    // Core UI, plus the terminal, chat and code tools (and their Tauri engines) as
-    // separate entries, so the core never pulls in xterm, markdown, CodeMirror or Tauri.
+    // Core UI, plus the terminal, chat, code and markdown tools (and their Tauri
+    // engines) as separate entries, so the core never pulls in xterm, markdown,
+    // CodeMirror, TipTap, Mermaid or Tauri.
     lib: {
       entry: {
         index: "src/index.ts",
@@ -15,6 +16,7 @@ export default defineConfig({
         chat: "src/chat/index.ts",
         "chat-tauri": "src/chat/tauri.ts",
         code: "src/code/index.ts",
+        markdown: "src/markdown/index.ts",
       },
       formats: ["es"],
       fileName: (_format, name) => `${name}.js`,
@@ -34,6 +36,15 @@ export default defineConfig({
         /^@tauri-apps\/api/,
         /^react-markdown/,
         /^remark-gfm/,
+        // One copy of TipTap/ProseMirror in the app: an app's own extensions
+        // (Helm's WikiLink) must share the editor's @tiptap/core and prosemirror.
+        /^@tiptap\//,
+        /^tiptap-markdown/,
+        /^markdown-it/,
+        /^lowlight/,
+        // Loaded on first diagram (dynamic import), so the app splits it out.
+        /^mermaid/,
+        /^dompurify/,
       ],
       output: { assetFileNames: "voltron.css" },
     },

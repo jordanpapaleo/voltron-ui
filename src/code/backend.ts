@@ -253,6 +253,12 @@ export interface CodeBackend {
     chatId: string | null,
   ): Promise<PullRequest | null>;
   openUrl(url: string): Promise<void>;
+  /**
+   * A URL the webview can load for a file on disk (Forge: Tauri's
+   * `convertFileSrc`, with the folder in the asset scope). Used for images in
+   * markdown files; without it, images that point at files don't load.
+   */
+  fileAssetUrl?(absolutePath: string): string;
   /** Asks the user to confirm (e.g. discarding unsaved edits); true to go ahead. */
   confirm(message: string): Promise<boolean>;
   /** Terminal sessions ending (the PR tool re-checks after a sign-in session ends). */

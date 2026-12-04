@@ -295,6 +295,11 @@ impl Supervisor {
         self
     }
 
+    /// The app's built-in connections (from its hooks).
+    pub fn builtin_connections(&self) -> Vec<connections::Connection> {
+        self.inner.hooks.builtin_connections()
+    }
+
     /// Where connection keys come from (the Keychain in the app).
     pub fn with_secrets(mut self, secrets: Arc<dyn Secrets>) -> Self {
         self.inner_mut().secrets = secrets;
@@ -804,7 +809,8 @@ impl Supervisor {
         let connection = match &opts.connection {
             None => None,
             Some(id) => {
-                let c = connections::get(&*inner.store, id)
+                let builtins = inner.hooks.builtin_connections();
+                let c = connections::resolve(&*inner.store, &builtins, id)
                     .ok_or("That connection was removed. Pick another model.")?;
                 match (c.style, chat.runtime == "codex") {
                     (ApiStyle::Anthropic, true) => {

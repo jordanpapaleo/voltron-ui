@@ -11,7 +11,7 @@ import type {
   TodoStatus,
 } from "../code/backend";
 
-type Method = Exclude<keyof CodeBackend, "onTerminalExit">;
+type Method = Exclude<keyof CodeBackend, "onTerminalExit" | "fileAssetUrl">;
 
 const PARAMS: Record<Method, string[]> = {
   filesList: ["folderId", "dir"],

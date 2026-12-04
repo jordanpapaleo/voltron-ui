@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use tauri_plugin_voltron_chat::connections::Connection;
 use tauri_plugin_voltron_chat::events::ChatEvent;
 use tauri_plugin_voltron_chat::hooks::{ChatContext, ChatHooks};
 use tauri_plugin_voltron_chat::secrets::MemorySecrets;
@@ -106,6 +107,8 @@ pub struct TestHooks {
     /// When set, `context` fails with this message.
     pub fail: Mutex<Option<String>>,
     pub deleted: Mutex<Vec<String>>,
+    /// The app's built-in connections.
+    pub builtins: Mutex<Vec<Connection>>,
 }
 
 impl ChatHooks for TestHooks {
@@ -117,6 +120,9 @@ impl ChatHooks for TestHooks {
     }
     fn chat_deleted(&self, chat: &Chat) {
         self.deleted.lock().unwrap().push(chat.id.clone());
+    }
+    fn builtin_connections(&self) -> Vec<Connection> {
+        self.builtins.lock().unwrap().clone()
     }
 }
 
