@@ -38,3 +38,11 @@ it("chat text follows the shared typography size once an app opts in", () => {
     /:root\[data-vt-typography\] \.vt-chat-prose\s*\{\s*font-size: var\(--vt-font-size\)/,
   );
 });
+
+it("draws the drop highlight above tab content (e.g. a terminal)", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  const rule = css.match(/\.vt-pane-drop \{[^}]*\}/)?.[0] ?? "";
+  const z = Number(rule.match(/z-index:\s*(\d+)/)?.[1] ?? 0);
+  // Tab bodies sit at z 1 (Dock.tsx); the highlight must be above them.
+  expect(z).toBeGreaterThan(1);
+});

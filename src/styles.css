@@ -106,6 +106,8 @@
   }
   .vt-pane-drop {
     position: absolute;
+    /* Above tab bodies (z 1) and anything they draw, e.g. xterm's canvas. */
+    z-index: 30;
     pointer-events: none;
     border-radius: 8px;
     background: color-mix(in srgb, var(--color-primary) 8%, transparent);
