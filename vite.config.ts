@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   build: {
-    // Core UI, plus the terminal and chat tools (and their Tauri engines) as
+    // Core UI, plus the terminal, chat and code tools (and their Tauri engines) as
     // separate entries, so the core never pulls in xterm, markdown or Tauri.
     lib: {
       entry: {
@@ -14,6 +14,7 @@ export default defineConfig({
         "terminal-tauri": "src/terminal/tauri.ts",
         chat: "src/chat/index.ts",
         "chat-tauri": "src/chat/tauri.ts",
+        code: "src/code/index.ts",
       },
       formats: ["es"],
       fileName: (_format, name) => `${name}.js`,

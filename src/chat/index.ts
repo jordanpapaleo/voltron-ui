@@ -51,6 +51,7 @@ export {
 } from "./store";
 export { applyEvent, reduceEvents, type Step, type Turn } from "./turns";
 export type * from "./types";
+export { UsageView, type UsageViewProps } from "./UsageView";
 export { Thumbnails, UserBubble } from "./UserBubble";
 export {
   contextPercent,
@@ -59,3 +60,4 @@ export {
   summarizeUsage,
   type UsageSummary,
 } from "./usage";
+export { type UsageToolOptions, usageTool } from "./usage-tool";

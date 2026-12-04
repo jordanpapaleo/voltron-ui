@@ -43,6 +43,10 @@
     "./chat/tauri": {
       "types": "./dist/chat/tauri.d.ts",
       "import": "./dist/chat-tauri.js"
+    },
+    "./code": {
+      "types": "./dist/code/index.d.ts",
+      "import": "./dist/code.js"
     }
   },
   "scripts": {
