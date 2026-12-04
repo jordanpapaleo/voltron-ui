@@ -37,10 +37,13 @@ export function dropEdge(
 /**
  * The pane under the point, or — in the gutter between panes — the nearest
  * pane of the same workspace. The dragged pane itself is a valid target too
- * (dropping there changes nothing).
+ * (dropping there changes nothing). A pane marked `data-vt-no-drop` (a locked
+ * Dock window) is never a target.
  */
 export function paneAt(x: number, y: number): HTMLElement | null {
   const hit = document.elementFromPoint(x, y);
+  // Over a "no drop" pane or its content (which may render outside the pane): no target.
+  if (hit?.closest("[data-vt-no-drop]")) return null;
   const direct = hit?.closest<HTMLElement>("[data-vt-pane]");
   if (direct) return direct;
   const workspace = hit?.closest<HTMLElement>("[data-vt-workspace]");
@@ -48,7 +51,7 @@ export function paneAt(x: number, y: number): HTMLElement | null {
   let best: HTMLElement | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const pane of workspace.querySelectorAll<HTMLElement>(":scope > [data-vt-pane]")) {
-    if (pane.hidden) continue;
+    if (pane.hidden || pane.hasAttribute("data-vt-no-drop")) continue;
     const box = pane.getBoundingClientRect();
     const dx = Math.max(box.left - x, 0, x - box.right);
     const dy = Math.max(box.top - y, 0, y - box.bottom);

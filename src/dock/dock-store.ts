@@ -1,18 +1,23 @@
 // A saved Dock. Create one per region (or per context, e.g. Forge workspace)
 // and render it with <Dock>. Every change is saved under `storageKey`.
 import { useSyncExternalStore } from "react";
-import { type Edge, movePane, resizeSplit, toggleMaximize } from "../panes/model";
+import { type Edge, resizeSplit, setActive, toggleMaximize } from "../panes/model";
 import {
   activateTab,
   closeGroup,
   closeTab,
   type DockState,
   type DockTab,
+  ensureLocked,
   findTab,
-  mergeGroup,
+  groupIds,
+  type IsLocked,
+  isGroupLocked,
+  moveGroup,
   moveTab,
   openTab,
   type SplitEdge,
+  separatorTouchesLocked,
   setTabData,
   splitTab,
   validateDock,
@@ -21,6 +26,13 @@ import {
 export interface DockOptions {
   storageKey: string;
   initial: DockState;
+  /**
+   * Locked tabs (e.g. an app header whose ToolDefinition has `locked: true`).
+   * Their tools' windows can't be closed, moved, split, merged or dropped
+   * onto, and on load each one missing from a saved dock is put back at the
+   * top (see `ensureLocked`). Match them to the tools' `locked` flag.
+   */
+  locked?: DockTab[];
 }
 
 /** What openTool needs to know about a tool. */
@@ -32,11 +44,15 @@ export interface ToolRef {
 
 export interface DockStore {
   getState(): DockState;
+  /** Whether a tool's windows are locked (from `DockOptions.locked`). */
+  isLocked(toolId: string): boolean;
   subscribe(listener: () => void): () => void;
   /** Opens a tool as a new tab (or focuses its tab, for single-instance tools). Returns the tab id. */
   openTool(tool: ToolRef, options?: { data?: unknown; groupId?: string }): string;
   openTab(tab: DockTab, groupId?: string): void;
   activateTab(tabId: string): void;
+  /** Activates the existing tab of a tool and its window. False when the tool isn't open. */
+  focusTool(toolId: string): boolean;
   closeTab(tabId: string): void;
   /** Replaces a tab's app data (saved with the dock). */
   setTabData(tabId: string, data: unknown): void;
@@ -64,7 +80,15 @@ function load({ storageKey, initial }: DockOptions): DockState {
 }
 
 export function createDock(options: DockOptions): DockStore {
-  let state = load(options);
+  const locked = options.locked ?? [];
+  const lockedTools = new Set(locked.map((t) => t.tool));
+  const isLocked: IsLocked = (toolId) => lockedTools.has(toolId);
+  let state = locked.length > 0 ? ensureLocked(load(options), locked) : load(options);
+  // A locked window is never the active group (stackLayout makes the first window active).
+  if (isGroupLocked(state, state.layout.activeId, isLocked)) {
+    const unlocked = groupIds(state).find((id) => !isGroupLocked(state, id, isLocked));
+    if (unlocked) state = { ...state, layout: setActive(state.layout, unlocked) };
+  }
   const listeners = new Set<() => void>();
   const apply = (next: DockState) => {
     if (next === state) return;
@@ -78,8 +102,10 @@ export function createDock(options: DockOptions): DockStore {
   };
   const withLayout = (layout: DockState["layout"]) =>
     layout === state.layout ? state : { ...state, layout };
+  const lockedGroup = (groupId: string) => isGroupLocked(state, groupId, isLocked);
   return {
     getState: () => state,
+    isLocked,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -98,32 +124,41 @@ export function createDock(options: DockOptions): DockStore {
           state,
           data === undefined ? { id, tool: tool.id } : { id, tool: tool.id, data },
           groupId,
+          isLocked,
         ),
       );
       return id;
     },
-    openTab: (tab, groupId) => apply(openTab(state, tab, groupId)),
+    openTab: (tab, groupId) => apply(openTab(state, tab, groupId, isLocked)),
     activateTab: (tabId) => apply(activateTab(state, tabId)),
-    closeTab: (tabId) => apply(closeTab(state, tabId)),
+    focusTool(toolId) {
+      const existing = findTab(state, (t) => t.tool === toolId);
+      if (!existing) return false;
+      apply(activateTab(state, existing.tab.id));
+      return true;
+    },
+    closeTab: (tabId) => apply(closeTab(state, tabId, isLocked)),
     setTabData: (tabId, data) => apply(setTabData(state, tabId, data)),
-    moveTab: (tabId, groupId, index) => apply(moveTab(state, tabId, groupId, index)),
+    moveTab: (tabId, groupId, index) => apply(moveTab(state, tabId, groupId, index, isLocked)),
     splitTab: (tabId, edge, targetGroupId) =>
-      apply(splitTab(state, tabId, edge, newDockId("group"), targetGroupId)),
-    closeGroup: (groupId) => apply(closeGroup(state, groupId)),
+      apply(splitTab(state, tabId, edge, newDockId("group"), targetGroupId, isLocked)),
+    closeGroup: (groupId) => apply(closeGroup(state, groupId, isLocked)),
+    // A locked window never becomes the active group, so tools open beside it.
     activateGroup: (groupId) => {
       const { layout } = state;
-      if (layout.activeId === groupId || !state.groups[groupId]) return;
+      if (layout.activeId === groupId || !state.groups[groupId] || lockedGroup(groupId)) return;
       apply(withLayout({ ...layout, activeId: groupId }));
     },
-    toggleMaximizeGroup: (groupId) => apply(withLayout(toggleMaximize(state.layout, groupId))),
+    toggleMaximizeGroup: (groupId) => {
+      if (!lockedGroup(groupId)) apply(withLayout(toggleMaximize(state.layout, groupId)));
+    },
     moveGroup: (groupId, targetGroupId, edge) =>
-      apply(
-        edge === "center"
-          ? mergeGroup(state, groupId, targetGroupId)
-          : withLayout(movePane(state.layout, groupId, targetGroupId, edge)),
-      ),
-    resizeGroups: (splitId, index, delta) =>
-      apply(withLayout(resizeSplit(state.layout, splitId, index, delta))),
+      apply(moveGroup(state, groupId, targetGroupId, edge, isLocked)),
+    // A locked window is fixed: no separator resizes it.
+    resizeGroups: (splitId, index, delta) => {
+      if (separatorTouchesLocked(state, splitId, index, isLocked)) return;
+      apply(withLayout(resizeSplit(state.layout, splitId, index, delta)));
+    },
   };
 }
 

@@ -43,7 +43,7 @@ export const appLayout = createPanelLayout({ storageKey: "myapp.panels", left: {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const layout = usePanelLayout(appLayout);
   return (
-    <AppFrame collapseBelow={900}>
+    <AppFrame>
       <Toolbar>
         <PanelToggle {...layout.toggle("left")} />
         <Toolbar.DragRegion>{/* breadcrumb */}</Toolbar.DragRegion>
@@ -107,11 +107,42 @@ const TOOLS = [{ id: "chat", label: "Chat", multiple: true }, { id: "changes", l
 </Dock>
 ```
 
+- **Window actions:** `<Dock.Tab actions={<IconButton size="sm" label="Add folder">…</IconButton>}>` puts the tool's own small icon buttons in its window's header, before the Dock's controls. Order: the tab's `actions`, then the Dock-wide `headerActions`, then "+" and the rest. Works in full and compact headers; in a multi-tab window the active tab's actions show. Locked windows have no header, so they show none.
 - **Opening tools:** "+" opens a tool as a new tab. A tool without `multiple` that is already open gets focused instead, and `dock.openTool(tool)` does the same for deep links.
 - **Rearranging:** drag a tab onto another group's tab strip or center to move it there, or onto a group's edge to split there. Drag a group by its ⠿ grip onto another group's edge to place it on that side, or onto its center to merge its tabs into that group.
 - **Drop targets:** the center zone is the middle half of a group, the gutters between groups count as the nearest group, and nothing is disabled. Dropping onto the group you're dragging from is allowed and changes nothing.
-- **Emptied groups** close, except the last group, which shows an empty state with "+".
+- **Emptied groups** close, except the last group (or the last unlocked one), which shows an empty state with "+".
 - **Tab content stays mounted** through activate, move, split and expand.
+- **Focus or open:** `dock.focusTool(toolId)` activates that tool's tab and window and returns `true`, or returns `false` when it isn't open (e.g. a rail icon reopens the panel, then focuses).
+
+### Stacked docks and locked windows (the left panel)
+
+```tsx
+const HEADER = { id: "header", tool: "header" };
+export const leftDock = createDock({
+  storageKey: "myapp.dock.left",
+  initial: stackLayout([HEADER, { id: "views", tool: "views" }, { id: "notes", tool: "notes" }], [1, 2, 7]),
+  locked: [HEADER],
+});
+
+<Dock dock={leftDock} tools={toolsFor("left", TOOLS, CONFIG)} compact />
+```
+
+- **`stackLayout(tabs, ratios?)`** stacks one window per tab top to bottom (`column` splits). Each window's id is its tab's id. `ratios` are any positive numbers, one per tab; otherwise the windows share the height equally. A locked window's ratio is ignored (see below).
+- **Locked windows size to their content.** A locked window at the top or bottom of the stack (where `stackLayout` and `ensureLocked` put a header) takes its content's natural height, whatever the panel's height; the other windows share the rest by their own ratios. No separator borders or resizes it (the store refuses `resizeGroups` next to a locked window). Nothing to opt into: lock the tool. Give the header's content a natural height (padding and text, not `h-full`/`flex-1`). Saved ratios for the header, and `ensureLocked`'s `size`, are ignored for these windows. A locked window elsewhere (e.g. nested in a row) keeps its ratio.
+- **Locked windows:** give the tool `locked: true` and pass its tab to `createDock({ locked })`. The store enforces it: the window can't be closed, moved, split, merged, maximized or dropped onto, never becomes the active group, and tools aimed at it open in the first unlocked window. On load, a locked tab missing from a saved dock is put back at the top (`ensureLocked`). The Dock draws it with its content only: no tab strip, no controls, no drop zone, and it isn't offered in "+".
+- **`compact`:** a single-tab window in a vertical stack shows a 24px header (the grip, a small group label, then "+", expand and close) instead of a full tab strip. The grip moves the window exactly like the full header's (reorder in the stack, split beside, or merge into tabs on a center drop); locked windows have none. A second tab brings the strip back. Off by default (the right panel keeps full strips).
+- **A fixed footer:** put Settings in `SidePanel`'s `footer`, not in a closable window. It renders below the panel's content (the Dock), with a top border, and stays when every window is closed. `IconRail`'s `footer` is the matching bottom row of the rail:
+
+```tsx
+<SidePanel
+  {...layout.panel("left")}
+  footer={<SettingsButton onClick={openSettings} />}
+  collapsed={<IconRail footer={<SettingsButton onClick={openSettings} />}>…</IconRail>}
+>
+  <Dock dock={leftDock} tools={LEFT_TOOLS} compact />
+</SidePanel>
+```
 
 ## Tools (reusable blocks) and the Terminal
 
@@ -163,13 +194,13 @@ The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) 
 
 | Export | What it does |
 | --- | --- |
-| `AppFrame`, `AppFrame.Body`, `useFrameNarrow` | The window column. `collapseBelow` collapses side panels in narrow windows; a panel with a rail shows its rail, so navigation is always reachable. |
+| `AppFrame`, `AppFrame.Body` | The window column. Side panels never hide themselves: a narrow window clamps them, and only the user closes them. A closed panel with a rail shows its rail, so navigation is always reachable. |
 | `Toolbar`, `Toolbar.DragRegion` | The title-bar strip: Tauri drag regions, plus room for the macOS traffic lights. |
-| `SidePanel` | A controlled, resizable side panel; its `collapsed` slot holds an `IconRail`. |
+| `SidePanel` | A controlled, resizable side panel; its `collapsed` slot holds an `IconRail`, and `footer` is a fixed bottom row (e.g. Settings) below the content. |
 | `PanelSeparator`, `usePanelResize` | Drag and arrow-key resizing with preview and commit. |
 | `Main` | The main landmark, with one configurable scroll owner. |
 | `PanelToggle`, `IconButton`, `PanelIcon` | Toolbar and rail buttons. |
-| `IconRail` (`.Spacer`, `.Divider`) | The 52px collapsed left column. |
+| `IconRail` (`.Spacer`, `.Divider`) | The 52px collapsed left column; `footer` is its bordered bottom row. |
 | `Nav` (`.Header`, `.Body`, `.Section`, `.Row`, `.Footer`) | The left nav frame and rows. |
 | `createPanelLayout`, `usePanelLayout`, `validateLayout` | Saved panel state: open/closed and widths, checked on load and clamped to bounds. |
 | `clampWidth`, `DEFAULT_BOUNDS`, `useWindowWidth`, `isTyping` | Small shared utilities. |

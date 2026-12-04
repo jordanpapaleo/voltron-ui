@@ -1,14 +1,11 @@
-import { act, render, screen } from "@testing-library/react";
-import { AppFrame, useFrameNarrow } from "./AppFrame";
+import { render, screen } from "@testing-library/react";
+import * as frame from "./AppFrame";
+import { AppFrame } from "./AppFrame";
 import { Main } from "./Main";
 
 function setWidth(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   window.dispatchEvent(new Event("resize"));
-}
-
-function Probe() {
-  return <span>{useFrameNarrow() ? "narrow" : "wide"}</span>;
 }
 
 beforeEach(() => setWidth(1440));
@@ -24,30 +21,8 @@ it("is a full-height column that clips its content", () => {
   );
 });
 
-it("is narrow only below collapseBelow", () => {
-  render(
-    <AppFrame collapseBelow={900}>
-      <Probe />
-    </AppFrame>,
-  );
-  expect(screen.getByText("wide")).toBeInTheDocument();
-  act(() => setWidth(899));
-  expect(screen.getByText("narrow")).toBeInTheDocument();
-  act(() => setWidth(900));
-  expect(screen.getByText("wide")).toBeInTheDocument();
-});
-
-it("is never narrow without collapseBelow, or outside a frame", () => {
-  setWidth(300);
-  render(
-    <>
-      <AppFrame>
-        <Probe />
-      </AppFrame>
-      <Probe />
-    </>,
-  );
-  expect(screen.getAllByText("wide")).toHaveLength(2);
+it("no longer offers a narrow mode: side panels never hide themselves", () => {
+  expect("useFrameNarrow" in frame).toBe(false);
 });
 
 it("Body is the clipped row between the toolbar and the window bottom", () => {

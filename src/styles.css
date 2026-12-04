@@ -190,6 +190,25 @@
     inset: 4px 4px auto 4px;
     height: 32px;
   }
+  [data-vt-dock-header="compact"] > .vt-pane-drop-strip {
+    height: 24px;
+  }
+  /* A single-tab window in a stack: its title as a quiet group label. */
+  .vt-dock-label {
+    height: 100%;
+    padding: 0 8px;
+    background: transparent;
+    border: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: color-mix(in srgb, var(--color-base-content) 56%, transparent);
+  }
+  .vt-dock-label:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
   .vt-dock-tab {
     display: flex;
     flex-shrink: 0;

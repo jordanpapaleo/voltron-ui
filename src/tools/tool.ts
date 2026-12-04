@@ -27,6 +27,12 @@ export interface ToolDefinition {
   multiple?: boolean;
   /** Why it can't be opened right now (greyed in "+"). */
   disabled?: string;
+  /**
+   * A fixed window (e.g. an app header): no tab strip or controls, never in
+   * "+", and it can't be closed, moved, split, merged or dropped onto. Also
+   * pass its tab to `createDock({ locked })`, which enforces it.
+   */
+  locked?: true;
   /** Draws one tab: return a <Dock.Tab>. */
   render(tab: DockTab, context: ToolContext): ReactElement<DockTabProps>;
   /** Called when one of its tabs is closed (× or its group closed). */

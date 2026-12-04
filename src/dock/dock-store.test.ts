@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { createDock, useDock } from "./dock-store";
-import { emptyDock } from "./model";
+import { emptyDock, groupIds, stackLayout } from "./model";
 
 beforeEach(() => {
   localStorage.clear();
@@ -103,4 +103,97 @@ it("moveGroup places a group beside another, or merges it on a center drop", () 
   expect(order()).toEqual(["a", "b", "c"]);
   dock.moveGroup(ids[2], ids[0], "center");
   expect(order()).toEqual(["ab", "c"]);
+});
+
+describe("locked windows", () => {
+  const header = { id: "header", tool: "header" };
+  const notes = { id: "notes", tool: "notes" };
+  const tags = { id: "tags", tool: "tags" };
+  const makeLocked = () =>
+    createDock({
+      storageKey: "left",
+      initial: stackLayout([header, notes, tags], [1, 6, 3]),
+      locked: [header],
+    });
+
+  it("knows the locked tools", () => {
+    const dock = makeLocked();
+    expect(dock.isLocked("header")).toBe(true);
+    expect(dock.isLocked("notes")).toBe(false);
+    expect(make().isLocked("header")).toBe(false);
+  });
+
+  it("never starts with the locked window active", () => {
+    expect(makeLocked().getState().layout.activeId).toBe("notes");
+    localStorage.setItem("left", JSON.stringify(stackLayout([header, tags])));
+    expect(makeLocked().getState().layout.activeId).toBe("tags");
+  });
+
+  it("refuses every change to a locked window", () => {
+    const dock = makeLocked();
+    dock.activateGroup("notes");
+    expect(dock.getState().layout.activeId).toBe("notes");
+    const before = dock.getState();
+    dock.closeTab("header");
+    dock.closeGroup("header");
+    dock.moveTab("header", "notes");
+    dock.moveTab("notes", "header");
+    dock.splitTab("notes", "bottom", "header");
+    dock.moveGroup("header", "tags", "bottom");
+    dock.moveGroup("tags", "header", "top");
+    dock.moveGroup("tags", "header", "center");
+    dock.moveGroup("header", "tags", "center");
+    dock.toggleMaximizeGroup("header");
+    dock.activateGroup("header");
+    expect(dock.getState()).toBe(before);
+  });
+
+  it("opens tools in an unlocked window even when the locked one is active", () => {
+    const dock = makeLocked();
+    dock.activateTab("header");
+    dock.openTool({ id: "chat" });
+    expect(dock.getState().groups.notes.tabs.map((t) => t.tool)).toEqual(["notes", "chat"]);
+  });
+
+  it("never resizes a locked window through a separator", () => {
+    const dock = makeLocked();
+    const before = dock.getState();
+    dock.resizeGroups("stack", 0, 0.2);
+    dock.resizeGroups("stack", 0, -0.2);
+    expect(dock.getState()).toBe(before);
+    // The separator between two unlocked windows still works.
+    dock.resizeGroups("stack", 1, 0.05);
+    expect(dock.getState().layout.root).not.toBe(before.layout.root);
+  });
+
+  it("puts a locked tool back at the top when a saved dock lacks it", () => {
+    localStorage.setItem("left", JSON.stringify(stackLayout([notes, tags])));
+    const dock = makeLocked();
+    expect(groupIds(dock.getState())).toEqual(["header", "notes", "tags"]);
+  });
+});
+
+describe("focusTool", () => {
+  it("activates the existing tab of a tool and its window", () => {
+    const dock = createDock({
+      storageKey: "left",
+      initial: stackLayout([
+        { id: "notes", tool: "notes" },
+        { id: "tags", tool: "tags" },
+      ]),
+    });
+    dock.openTool({ id: "views" }, { groupId: "tags" });
+    expect(dock.focusTool("tags")).toBe(true);
+    expect(dock.getState().groups.tags.activeTabId).toBe("tags");
+    expect(dock.getState().layout.activeId).toBe("tags");
+    expect(dock.focusTool("notes")).toBe(true);
+    expect(dock.getState().layout.activeId).toBe("notes");
+  });
+
+  it("returns false and changes nothing when the tool isn't there", () => {
+    const dock = make();
+    const before = dock.getState();
+    expect(dock.focusTool("nope")).toBe(false);
+    expect(dock.getState()).toBe(before);
+  });
 });

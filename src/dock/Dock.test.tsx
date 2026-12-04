@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dock, type DockTool } from "./Dock";
 import { createDock, type DockStore } from "./dock-store";
-import { emptyDock } from "./model";
+import { emptyDock, groupIds, stackLayout } from "./model";
 
 const TOOLS: DockTool[] = [
   { id: "chat", label: "Chat", multiple: true },
@@ -29,6 +29,7 @@ function setup(dock?: DockStore) {
 }
 
 const groups = () => screen.getAllByRole("region");
+const groupIdsOf = (dock: DockStore) => groupIds(dock.getState());
 const addTool = async (label: string, group = groups()[0]) => {
   await userEvent.click(within(group).getByRole("button", { name: "Add tool" }));
   await userEvent.click(screen.getByRole("menuitem", { name: new RegExp(label) }));
@@ -383,4 +384,351 @@ it("treats the gap between groups as the nearest group", async () => {
     "chat",
     "changes",
   ]);
+});
+
+describe("locked windows and stacked windows", () => {
+  const STACK_TOOLS: DockTool[] = [
+    { id: "header", label: "Header", locked: true },
+    { id: "notes", label: "Notes" },
+    { id: "tags", label: "Tags" },
+  ];
+  const header = { id: "header", tool: "header" };
+  const label = (tool: string) => STACK_TOOLS.find((t) => t.id === tool)?.label ?? tool;
+
+  function setupStack({ compact = false } = {}) {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-stack",
+      initial: stackLayout(
+        [header, { id: "notes", tool: "notes" }, { id: "tags", tool: "tags" }],
+        [1, 6, 3],
+      ),
+      locked: [header],
+    });
+    render(
+      <Dock dock={dock} tools={STACK_TOOLS} compact={compact}>
+        {(tab) => (
+          <Dock.Tab title={label(tab.tool)}>
+            <p>Body {tab.tool}</p>
+          </Dock.Tab>
+        )}
+      </Dock>,
+    );
+    return dock;
+  }
+  const frameOf = (name: string) =>
+    screen.getByRole("region", { name }).closest("[data-vt-dock-group]") as HTMLElement;
+
+  it("a locked window shows only its content: no tab strip, buttons or drop zone", () => {
+    setupStack();
+    const locked = screen.getByRole("region", { name: "Header" });
+    expect(within(locked).queryByRole("tablist")).not.toBeInTheDocument();
+    expect(within(locked).queryAllByRole("button")).toHaveLength(0);
+    expect(frameOf("Header")).toHaveAttribute("data-vt-no-drop");
+    expect(frameOf("Notes")).not.toHaveAttribute("data-vt-no-drop");
+    const body = screen.getByText("Body header").closest("[data-vt-dock-tab]") as HTMLElement;
+    expect(body).toBeVisible();
+    expect(frameOf("Header")).toContainElement(body);
+  });
+
+  it("a locked window sizes to its content, outside the ratio layout", () => {
+    setupStack();
+    const header = frameOf("Header");
+    expect(header).toHaveAttribute("data-vt-dock-size", "content");
+    // In flow with no ratio size: its height is its content's, whatever the panel's height.
+    expect(header.style.height).toBe("");
+    expect(header.style.top).toBe("");
+    expect(header).toHaveClass("shrink-0");
+    const workspace = document.querySelector("[data-vt-workspace]") as HTMLElement;
+    expect(workspace).not.toContainElement(header);
+    expect(workspace).toHaveClass("flex-1");
+    expect(header.compareDocumentPosition(workspace)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The other windows share the rest by their own ratios (6:3); the header's 1 is ignored.
+    expect(frameOf("Notes").style.top).toBe("0%");
+    expect(Number.parseFloat(frameOf("Notes").style.height)).toBeCloseTo(200 / 3);
+    expect(Number.parseFloat(frameOf("Tags").style.height)).toBeCloseTo(100 / 3);
+  });
+
+  it("a header put back by ensureLocked also sizes to its content", () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "dock-restored",
+      JSON.stringify(
+        stackLayout([
+          { id: "notes", tool: "notes" },
+          { id: "tags", tool: "tags" },
+        ]),
+      ),
+    );
+    const dock = createDock({
+      storageKey: "dock-restored",
+      initial: stackLayout([header, { id: "notes", tool: "notes" }]),
+      locked: [header],
+    });
+    render(
+      <Dock dock={dock} tools={STACK_TOOLS} compact>
+        {(tab) => <Dock.Tab title={label(tab.tool)}>Body {tab.tool}</Dock.Tab>}
+      </Dock>,
+    );
+    expect(frameOf("Header")).toHaveAttribute("data-vt-dock-size", "content");
+    expect(frameOf("Header").style.height).toBe("");
+    expect(frameOf("Notes").style.top).toBe("0%");
+    expect(frameOf("Notes").style.height).toBe("50%");
+    // Still a stack: the windows below keep compact labels.
+    expect(frameOf("Notes")).toHaveAttribute("data-vt-dock-header", "compact");
+  });
+
+  it("no separator resizes a locked window", async () => {
+    const dock = setupStack();
+    const separators = screen.getAllByRole("separator", { name: "Resize panes" });
+    // Only Notes | Tags: none between the header and Notes.
+    expect(separators).toHaveLength(1);
+    const before = dock.getState().layout.root;
+    separators[0].focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const root = dock.getState().layout.root;
+    if (root.type !== "split" || before.type !== "split") throw new Error("expected a split");
+    expect(root.sizes[0]).toBe(before.sizes[0]);
+    expect(root.sizes[1]).toBeGreaterThan(before.sizes[1]);
+  });
+
+  it("hides a locked window while another window is expanded", async () => {
+    setupStack({ compact: true });
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Notes" })).getByRole("button", {
+        name: "Expand group",
+      }),
+    );
+    const headerFrame = document.querySelector("[data-vt-dock-group='header']") as HTMLElement;
+    expect(headerFrame).not.toBeVisible();
+    expect(frameOf("Notes").style.height).toBe("100%");
+  });
+
+  it("doesn't offer locked tools in +", async () => {
+    setupStack();
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Notes" })).getByRole("button", {
+        name: "Add tool",
+      }),
+    );
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Notes", "Tags"]);
+  });
+
+  it("dropping a tab onto a locked window does nothing and shows no target", async () => {
+    const dock = setupStack();
+    const target = frameOf("Header");
+    target.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 300, height: 40, right: 300, bottom: 40 }) as DOMRect;
+    document.elementFromPoint = vi.fn(() => target);
+    const before = dock.getState();
+    const tab = within(screen.getByRole("region", { name: "Tags" })).getByRole("tab", {
+      name: "Tags",
+    });
+    fireEvent.pointerDown(tab, { button: 0, clientX: 10, clientY: 300 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 20 });
+    expect(target.querySelector(".vt-pane-drop")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.pointerUp(window, { clientX: 150, clientY: 20 });
+      await Promise.resolve();
+    });
+    // Pressing the tab only activates its window; nothing moves.
+    expect(dock.getState().groups).toBe(before.groups);
+    expect(dock.getState().layout.root).toBe(before.layout.root);
+  });
+
+  it("dropping over a locked window's content does nothing and shows no target anywhere", async () => {
+    const dock = setupStack();
+    const frames = ["Header", "Notes", "Tags"].map(frameOf);
+    const boxes = [
+      { left: 0, top: 0, width: 300, height: 40 },
+      { left: 0, top: 40, width: 300, height: 240 },
+      { left: 0, top: 280, width: 300, height: 120 },
+    ];
+    frames.forEach((frame, i) => {
+      const b = boxes[i];
+      frame.getBoundingClientRect = () =>
+        ({ ...b, right: b.left + b.width, bottom: b.top + b.height }) as DOMRect;
+    });
+    // The pointer is over the header's content, which renders outside its frame.
+    const body = screen.getByText("Body header");
+    expect(body.closest("[data-vt-no-drop]")).not.toBeNull();
+    document.elementFromPoint = vi.fn(() => body);
+    const before = dock.getState();
+    const tab = within(screen.getByRole("region", { name: "Tags" })).getByRole("tab", {
+      name: "Tags",
+    });
+    fireEvent.pointerDown(tab, { button: 0, clientX: 10, clientY: 300 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 38 });
+    expect(document.querySelector(".vt-pane-drop")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.pointerUp(window, { clientX: 150, clientY: 38 });
+      await Promise.resolve();
+    });
+    expect(dock.getState().groups).toBe(before.groups);
+    expect(dock.getState().layout.root).toBe(before.layout.root);
+  });
+
+  it("dragging a window over a locked window's content shows no target and moves nothing", async () => {
+    const dock = setupStack();
+    const body = screen.getByText("Body header");
+    document.elementFromPoint = vi.fn(() => body);
+    const before = dock.getState();
+    const notes = within(screen.getByRole("region", { name: "Notes" }));
+    const grip = notes.getByRole("button", { name: "Move group" });
+    fireEvent.pointerDown(grip, { button: 0, clientX: 10, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 20 });
+    expect(document.querySelector(".vt-pane-drop")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.pointerUp(window, { clientX: 150, clientY: 20 });
+      await Promise.resolve();
+    });
+    expect(dock.getState().layout.root).toBe(before.layout.root);
+  });
+
+  it("compact: a single-tab window in a stack shows a group label instead of a tab strip", async () => {
+    const dock = setupStack({ compact: true });
+    const notes = screen.getByRole("region", { name: "Notes" });
+    expect(notes.querySelector("[data-vt-dock-compact]")).toBeInTheDocument();
+    expect(within(notes).getByRole("tab", { name: "Notes" })).toHaveClass("vt-dock-label");
+    expect(within(notes).queryByRole("button", { name: "Split right" })).not.toBeInTheDocument();
+    for (const name of ["Move group", "Add tool", "Expand group", "Close Notes"]) {
+      expect(within(notes).getByRole("button", { name })).toBeEnabled();
+    }
+    const body = screen.getByText("Body notes").closest("[data-vt-dock-tab]") as HTMLElement;
+    expect(body.getAttribute("style")).toContain("+ 29px)");
+    // A second tab brings back the full tab strip.
+    act(() => {
+      dock.openTool({ id: "tags2" }, { groupId: "notes" });
+    });
+    expect(notes.querySelector("[data-vt-dock-compact]")).not.toBeInTheDocument();
+    expect(within(notes).getByRole("button", { name: "Split right" })).toBeInTheDocument();
+  });
+
+  it("compact: the grip drags the window like a full one (reorder in the stack)", async () => {
+    const dock = setupStack({ compact: true });
+    const notes = screen.getByRole("region", { name: "Notes" });
+    // Same grip as the full header, first in the compact header.
+    const grip = within(notes).getByRole("button", { name: "Move group" });
+    expect(grip).toHaveClass("vt-dock-grip");
+    expect(grip).toHaveAttribute("data-vt-drag-handle");
+    expect(notes.querySelector("[data-vt-dock-compact]")?.firstElementChild).toBe(grip);
+    const target = frameOf("Tags");
+    target.getBoundingClientRect = () =>
+      ({ left: 0, top: 280, width: 300, height: 120, right: 300, bottom: 400 }) as DOMRect;
+    document.elementFromPoint = vi.fn(() => target);
+    fireEvent.pointerDown(grip, { button: 0, clientX: 10, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 395 });
+    expect(target.querySelector(".vt-pane-drop-bottom")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.pointerUp(window, { clientX: 150, clientY: 395 });
+      await Promise.resolve();
+    });
+    expect(groupIdsOf(dock)).toEqual(["header", "tags", "notes"]);
+  });
+
+  it("a locked window has no grip", () => {
+    setupStack({ compact: true });
+    expect(
+      frameOf("Header").querySelector("[data-vt-drag-handle], .vt-dock-grip"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("compact: the label closes its window and stays a drop target", async () => {
+    const dock = setupStack({ compact: true });
+    const tags = screen.getByRole("region", { name: "Tags" });
+    expect(within(tags).getByRole("tablist")).toHaveAttribute("data-vt-dock-strip", "tags");
+    await userEvent.click(within(tags).getByRole("button", { name: "Close Tags" }));
+    expect(dock.getState().groups.tags).toBeUndefined();
+  });
+
+  it("without compact, stacked single-tab windows keep the full header", () => {
+    setupStack();
+    const notes = screen.getByRole("region", { name: "Notes" });
+    expect(notes.querySelector("[data-vt-dock-compact]")).not.toBeInTheDocument();
+    expect(within(notes).getByRole("button", { name: "Move group" })).toBeInTheDocument();
+  });
+
+  it("closing the last unlocked window leaves an empty window with +", async () => {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-last",
+      initial: stackLayout([header, { id: "notes", tool: "notes" }]),
+      locked: [header],
+    });
+    render(
+      <Dock dock={dock} tools={STACK_TOOLS} compact>
+        {(tab) => <Dock.Tab title={label(tab.tool)}>x</Dock.Tab>}
+      </Dock>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Close Notes" }));
+    expect(screen.getByText("Open a tool with +")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add tool" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Header" })).toBeInTheDocument();
+  });
+});
+
+describe("per-window header actions (Dock.Tab actions)", () => {
+  const TOOLS2: DockTool[] = [
+    { id: "header", label: "Header", locked: true },
+    { id: "notes", label: "Notes" },
+    { id: "tags", label: "Tags" },
+  ];
+  const header = { id: "header", tool: "header" };
+
+  function setupActions(compact: boolean) {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-actions",
+      initial: stackLayout([header, { id: "notes", tool: "notes" }, { id: "tags", tool: "tags" }]),
+      locked: [header],
+    });
+    render(
+      <Dock
+        dock={dock}
+        tools={TOOLS2}
+        compact={compact}
+        headerActions={<button type="button">Shared</button>}
+      >
+        {(tab) => (
+          <Dock.Tab title={tab.tool} actions={<button type="button">Act {tab.tool}</button>}>
+            <p>Body {tab.tool}</p>
+          </Dock.Tab>
+        )}
+      </Dock>,
+    );
+    return dock;
+  }
+
+  it("renders in the compact header, before the Dock's controls", () => {
+    setupActions(true);
+    const notes = screen.getByRole("region", { name: "notes" });
+    const bar = notes.querySelector("[data-vt-dock-compact]") as HTMLElement;
+    const names = within(bar)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(names.indexOf("Act notes")).toBeGreaterThan(-1);
+    expect(names.indexOf("Act notes")).toBeLessThan(names.indexOf("Shared"));
+    expect(names.indexOf("Shared")).toBeLessThan(names.indexOf("Add tool"));
+    expect(within(notes).queryByRole("button", { name: "Act tags" })).not.toBeInTheDocument();
+  });
+
+  it("renders in the full header and follows the active tab", async () => {
+    const dock = setupActions(false);
+    expect(screen.getByRole("button", { name: "Act notes" })).toBeInTheDocument();
+    act(() => {
+      dock.openTool({ id: "tags2" }, { groupId: "notes" });
+    });
+    const notes = screen.getByRole("region", { name: /tags2|notes/ });
+    expect(within(notes).getAllByRole("tab")).toHaveLength(2);
+    expect(within(notes).getByRole("button", { name: "Act tags2" })).toBeInTheDocument();
+    expect(within(notes).queryByRole("button", { name: "Act notes" })).not.toBeInTheDocument();
+    await userEvent.click(within(notes).getByRole("tab", { name: "notes" }));
+    expect(within(notes).getByRole("button", { name: "Act notes" })).toBeInTheDocument();
+    expect(within(notes).queryByRole("button", { name: "Act tags2" })).not.toBeInTheDocument();
+  });
+
+  it("is absent for locked windows", () => {
+    setupActions(true);
+    expect(screen.queryByRole("button", { name: "Act header" })).not.toBeInTheDocument();
+  });
 });

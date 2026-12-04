@@ -2,15 +2,20 @@ import {
   activateTab,
   closeGroup,
   closeTab,
+  contentSizedEdges,
   type DockState,
   emptyDock,
+  ensureLocked,
   findTab,
   groupIds,
+  isGroupLocked,
   mergeGroup,
+  moveGroup,
   moveTab,
   openTab,
   setTabData,
   splitTab,
+  stackLayout,
   validateDock,
 } from "./model";
 
@@ -261,5 +266,222 @@ describe("setTabData", () => {
     const s = setTabData(three(), "b", { sessionId: "x" });
     expect(s.groups.g1.tabs[1]).toEqual({ id: "b", tool: "terminal", data: { sessionId: "x" } });
     expect(setTabData(s, "nope", 1)).toBe(s);
+  });
+});
+
+describe("stackLayout", () => {
+  it("stacks one window per tab top to bottom with the given ratios", () => {
+    const s = stackLayout(
+      [tab("header", "header"), tab("notes", "notes"), tab("tags", "tags")],
+      [1, 6, 3],
+    );
+    expect(s.layout.root).toMatchObject({
+      type: "split",
+      direction: "column",
+      children: [{ id: "header" }, { id: "notes" }, { id: "tags" }],
+    });
+    const sizes = (s.layout.root as { sizes: number[] }).sizes;
+    expect(sizes[0]).toBeCloseTo(0.1);
+    expect(sizes[1]).toBeCloseTo(0.6);
+    expect(sizes[2]).toBeCloseTo(0.3);
+    expect(s.groups.notes).toEqual({ tabs: [tab("notes", "notes")], activeTabId: "notes" });
+    expect(s.layout.maximizedId).toBeNull();
+    expect(validateDock(JSON.parse(JSON.stringify(s)), emptyDock("x"))).toEqual(s);
+  });
+
+  it("shares the height equally without ratios, or when they don't fit the tabs", () => {
+    for (const ratios of [undefined, [1, 2], [1, 0, 1]]) {
+      const s = stackLayout([tab("a"), tab("b"), tab("c")], ratios);
+      for (const size of (s.layout.root as { sizes: number[] }).sizes) {
+        expect(size).toBeCloseTo(1 / 3);
+      }
+    }
+  });
+
+  it("is a single window for one tab, and one empty window for none", () => {
+    expect(stackLayout([tab("a")]).layout.root).toEqual({ type: "pane", id: "a" });
+    const empty = stackLayout([]);
+    expect(groupIds(empty)).toHaveLength(1);
+    expect(Object.values(empty.groups)[0]).toEqual({ tabs: [], activeTabId: null });
+  });
+});
+
+describe("locked windows", () => {
+  const isLocked = (tool: string) => tool === "header";
+  const header = tab("header", "header");
+  /** header (locked), notes, tags stacked top to bottom. */
+  const stack = () => stackLayout([header, tab("notes", "notes"), tab("tags", "tags")], [1, 6, 3]);
+
+  it("knows which windows are locked", () => {
+    expect(isGroupLocked(stack(), "header", isLocked)).toBe(true);
+    expect(isGroupLocked(stack(), "notes", isLocked)).toBe(false);
+    expect(isGroupLocked(stack(), "header")).toBe(false);
+  });
+
+  it("refuses to close a locked tab or window", () => {
+    const s = stack();
+    expect(closeTab(s, "header", isLocked)).toBe(s);
+    expect(closeGroup(s, "header", isLocked)).toBe(s);
+  });
+
+  it("refuses to move a locked tab, or to move a tab into a locked window", () => {
+    const s = stack();
+    expect(moveTab(s, "header", "notes", 0, isLocked)).toBe(s);
+    expect(moveTab(s, "notes", "header", undefined, isLocked)).toBe(s);
+  });
+
+  it("refuses to split a locked tab out, or to split beside a locked window", () => {
+    let s = openTab(stack(), tab("more", "more"), "notes");
+    s = openTab(s, tab("again", "again"), "notes");
+    expect(splitTab(s, "header", "bottom", "g9", "notes", isLocked)).toBe(s);
+    expect(splitTab(s, "more", "bottom", "g9", "header", isLocked)).toBe(s);
+    expect(splitTab(s, "more", "bottom", "g9", undefined, isLocked)).not.toBe(s);
+  });
+
+  it("refuses to merge a locked window or merge into one", () => {
+    const s = stack();
+    expect(mergeGroup(s, "header", "notes", isLocked)).toBe(s);
+    expect(mergeGroup(s, "notes", "header", isLocked)).toBe(s);
+  });
+
+  it("refuses to move a locked window or drop a window onto one", () => {
+    const s = stack();
+    expect(moveGroup(s, "header", "tags", "bottom", isLocked)).toBe(s);
+    expect(moveGroup(s, "tags", "header", "top", isLocked)).toBe(s);
+    expect(moveGroup(s, "tags", "header", "center", isLocked)).toBe(s);
+    const moved = moveGroup(s, "tags", "notes", "top", isLocked);
+    expect(groupIds(moved)).toEqual(["header", "tags", "notes"]);
+    const merged = moveGroup(s, "tags", "notes", "center", isLocked);
+    expect(merged.groups.notes.tabs.map((t) => t.id)).toEqual(["notes", "tags"]);
+  });
+
+  it("opens a tab aimed at a locked window in the first unlocked window", () => {
+    const s = activateTab(stack(), "header");
+    expect(s.layout.activeId).toBe("header");
+    const opened = openTab(s, tab("x"), undefined, isLocked);
+    expect(opened.groups.notes.tabs.map((t) => t.id)).toEqual(["notes", "x"]);
+    expect(opened.groups.header.tabs).toEqual([header]);
+    expect(opened.layout.activeId).toBe("notes");
+    expect(openTab(s, tab("y"), "header", isLocked).groups.notes.tabs).toHaveLength(2);
+  });
+
+  it("opens a new window below when every window is locked", () => {
+    const s = openTab(stackLayout([header]), tab("x"), undefined, isLocked);
+    expect(s.layout.root).toMatchObject({ direction: "column", children: [{ id: "header" }, {}] });
+    const [, added] = groupIds(s);
+    expect(s.groups[added]).toEqual({ tabs: [tab("x")], activeTabId: "x" });
+    expect(s.layout.activeId).toBe(added);
+  });
+
+  it("keeps the last unlocked window as an empty window, so + stays reachable", () => {
+    let s = stackLayout([header, tab("notes", "notes")]);
+    s = closeTab(s, "notes", isLocked);
+    expect(groupIds(s)).toEqual(["header", "notes"]);
+    expect(s.groups.notes).toEqual({ tabs: [], activeTabId: null });
+    const closed = closeGroup(stackLayout([header, tab("notes", "notes")]), "notes", isLocked);
+    expect(closed.groups.notes).toEqual({ tabs: [], activeTabId: null });
+    // With another unlocked window, an emptied one closes as before.
+    expect(groupIds(closeTab(stack(), "tags", isLocked))).toEqual(["header", "notes"]);
+  });
+});
+
+describe("ensureLocked", () => {
+  const header = tab("header", "header");
+
+  it("puts a missing locked tab back at the top, in its own window", () => {
+    const s = ensureLocked(stackLayout([tab("notes", "notes"), tab("tags", "tags")]), [header]);
+    expect(groupIds(s)).toEqual(["header", "notes", "tags"]);
+    expect(s.groups.header).toEqual({ tabs: [header], activeTabId: "header" });
+    const sizes = (s.layout.root as { sizes: number[] }).sizes;
+    expect(sizes[0]).toBeCloseTo(0.1);
+    expect(sizes[1]).toBeCloseTo(0.45);
+    expect(s.layout.root).toMatchObject({ direction: "column" });
+  });
+
+  it("stacks above a single window or a side-by-side layout", () => {
+    const one = ensureLocked(three(), [header]);
+    expect(one.layout.root).toMatchObject({
+      direction: "column",
+      children: [{ id: "header" }, { id: "g1" }],
+    });
+    const row = ensureLocked(splitTab(three(), "c", "right", "g2"), [header], 0.2);
+    expect(row.layout.root).toMatchObject({
+      direction: "column",
+      children: [{ id: "header" }, { direction: "row" }],
+      sizes: [0.2, 0.8],
+    });
+  });
+
+  it("keeps the order of several locked tabs", () => {
+    const s = ensureLocked(three(), [header, tab("brand", "brand")]);
+    expect(groupIds(s)).toEqual(["header", "brand", "g1"]);
+  });
+
+  it("changes nothing when the locked tab is already alone in a window", () => {
+    const s = stackLayout([header, tab("notes", "notes")]);
+    expect(ensureLocked(s, [header])).toBe(s);
+    // Matched by tool: a saved header tab with another id still counts.
+    const other = stackLayout([tab("h2", "header"), tab("notes", "notes")]);
+    expect(ensureLocked(other, [header])).toBe(other);
+  });
+
+  it("moves a locked tab that shares a window into its own window at the top", () => {
+    const shared = openTab(three(), tab("h2", "header"), "g1");
+    const s = ensureLocked(shared, [header]);
+    expect(s.groups.g1.tabs.map((t) => t.id)).toEqual(["a", "b", "c"]);
+    const [top] = groupIds(s);
+    expect(s.groups[top].tabs).toEqual([tab("h2", "header")]);
+  });
+
+  it("uses a free window id when the tab's id is taken by a window", () => {
+    const s = ensureLocked(emptyDock("header"), [header]);
+    expect(groupIds(s)).toHaveLength(2);
+    expect(new Set(groupIds(s)).size).toBe(2);
+    expect(s.groups.header.tabs).toEqual([]);
+  });
+});
+
+describe("contentSizedEdges", () => {
+  const t = (id: string) => ({ id, tool: id });
+  const locked = (tool: string) => tool === "header" || tool === "footer";
+
+  it("peels locked windows off the top and bottom of the outer column", () => {
+    const s = stackLayout([t("header"), t("notes"), t("tags"), t("footer")], [5, 6, 3, 5]);
+    const { top, bottom, rest } = contentSizedEdges(s, locked);
+    expect(top).toEqual(["header"]);
+    expect(bottom).toEqual(["footer"]);
+    // The rest share the height by their own ratios; the locked ratios are ignored.
+    expect(rest).toMatchObject({ type: "split", id: "stack", direction: "column" });
+    if (rest?.type !== "split") throw new Error("expected a split");
+    expect(rest.children.map((c) => c.id)).toEqual(["notes", "tags"]);
+    expect(rest.sizes[0]).toBeCloseTo(2 / 3);
+    expect(rest.sizes[1]).toBeCloseTo(1 / 3);
+  });
+
+  it("leaves one remaining window as a single pane, and none as null", () => {
+    expect(contentSizedEdges(stackLayout([t("header"), t("notes")]), locked).rest).toEqual({
+      type: "pane",
+      id: "notes",
+    });
+    expect(contentSizedEdges(stackLayout([t("header")]), locked)).toEqual({
+      top: ["header"],
+      bottom: [],
+      rest: null,
+    });
+  });
+
+  it("keeps everything in the ratio layout without locked edges", () => {
+    const s = stackLayout([t("notes"), t("header"), t("tags")]);
+    expect(contentSizedEdges(s, locked)).toEqual({ top: [], bottom: [], rest: s.layout.root });
+    const plain = stackLayout([t("notes"), t("tags")]);
+    expect(contentSizedEdges(plain, () => false).rest).toBe(plain.layout.root);
+  });
+
+  it("also applies after ensureLocked re-inserts a header", () => {
+    const s = ensureLocked(stackLayout([t("notes"), t("tags")], [2, 1]), [t("header")]);
+    const { top, rest } = contentSizedEdges(s, locked);
+    expect(top).toEqual(["header"]);
+    if (rest?.type !== "split") throw new Error("expected a split");
+    expect(rest.sizes[0]).toBeCloseTo(2 / 3);
   });
 });

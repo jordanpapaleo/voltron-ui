@@ -14,10 +14,13 @@ export type TabDrop =
 
 function dropAt(x: number, y: number): TabDrop | null {
   const hit = document.elementFromPoint(x, y);
+  // Over a locked window or its content: never a drop target.
+  if (hit?.closest("[data-vt-no-drop]")) return null;
   const strip = hit?.closest<HTMLElement>("[data-vt-dock-strip]");
   if (strip?.dataset.vtDockStrip) return { kind: "strip", groupId: strip.dataset.vtDockStrip };
   const group = hit?.closest<HTMLElement>("[data-vt-dock-group]") ?? paneAt(x, y);
-  if (!group?.dataset.vtDockGroup) return null;
+  // A locked window is never a drop target.
+  if (!group?.dataset.vtDockGroup || group.hasAttribute("data-vt-no-drop")) return null;
   return {
     kind: "group",
     groupId: group.dataset.vtDockGroup,

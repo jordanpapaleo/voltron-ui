@@ -1,5 +1,6 @@
 // A resizable side panel. Controlled: the app owns open/width (often through
 // `usePanelLayout`). A drag previews locally and reports once via `onResize`.
+// It shows exactly when `open`: a narrow window clamps it, never closes it.
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import { MAIN_MIN_WIDTH, useFrame } from "./AppFrame";
 import type { Side } from "./bounds";
@@ -19,9 +20,14 @@ export interface SidePanelProps {
   onResize: (width: number) => void;
   /** Divider's accessible name. Default `Resize <side> panel`. */
   label?: string;
-  /** Shown instead of the panel when it is closed or the window is narrow, e.g. an `IconRail`. */
+  /** Shown instead of the panel while it is closed, e.g. an `IconRail`. */
   collapsed?: ReactNode;
-  /** Keep the content mounted (hidden) while closed or narrow, so its state survives. */
+  /**
+   * A fixed row below the content (e.g. the Settings gear): never part of a
+   * Dock, so closing windows never hides it. Shown while the panel is open.
+   */
+  footer?: ReactNode;
+  /** Keep the content mounted (hidden) while closed, so its state survives. */
   keepMounted?: boolean;
   className?: string;
   children: ReactNode;
@@ -36,13 +42,14 @@ export function SidePanel({
   onResize,
   label = `Resize ${side} panel`,
   collapsed,
+  footer,
   keepMounted = false,
   className = "",
   children,
 }: SidePanelProps) {
-  const { narrow, width: windowWidth, occupied, report } = useFrame();
+  const { width: windowWidth, occupied, report } = useFrame();
   const [preview, setPreview] = useState<number | null>(null);
-  const visible = open && !narrow;
+  const visible = open;
   // No fixed maximum: grow until the main area would drop below MAIN_MIN_WIDTH.
   // Each side reports the room it *wants* (not its clamped width), so the two
   // sides never feed back into each other; together they still fit.
@@ -57,7 +64,7 @@ export function SidePanel({
     report(side, taken);
   }, [report, side, taken]);
   useLayoutEffect(() => () => report(side, 0), [report, side]);
-  // The rail shows whenever the panel doesn't (closed or narrow): navigation stays reachable.
+  // The rail shows whenever the panel is closed: navigation stays reachable.
   const rail = visible ? null : (collapsed ?? null);
   const separator =
     visible && !fixed ? (
@@ -76,9 +83,21 @@ export function SidePanel({
         id={id}
         hidden={!visible}
         style={{ width: shown }}
-        className={`min-h-0 shrink-0 ${className}`}
+        className={`min-h-0 shrink-0 ${footer != null ? "flex flex-col" : ""} ${className}`}
       >
-        {children}
+        {footer != null ? (
+          <>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+            <div
+              data-vt-panel-footer
+              className="vt-border flex shrink-0 items-center justify-start gap-1 border-t p-2"
+            >
+              {footer}
+            </div>
+          </>
+        ) : (
+          children
+        )}
       </div>
     ) : null;
   // Fixed slot order keeps the content mounted while the rail and divider come and go.

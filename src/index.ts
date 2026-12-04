@@ -34,17 +34,22 @@ export {
   type DockState,
   type DockTab,
   emptyDock,
+  ensureLocked,
   findTab,
   groupIds,
+  type IsLocked,
+  isGroupLocked,
   mergeGroup,
+  moveGroup,
   moveTab,
   openTab,
   type SplitEdge,
   setTabData,
   splitTab,
+  stackLayout,
   validateDock,
 } from "./dock/model";
-export { AppFrame, useFrameNarrow } from "./layout/AppFrame";
+export { AppFrame } from "./layout/AppFrame";
 export { type Bounds, clampWidth, DEFAULT_BOUNDS, type Side } from "./layout/bounds";
 export { Main } from "./layout/Main";
 export { PanelSeparator } from "./layout/PanelSeparator";

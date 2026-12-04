@@ -17,13 +17,15 @@ import { PaneDivider } from "../panes/PaneDivider";
 import { usePaneDrag } from "../panes/use-pane-drag";
 import type { ToolDefinition } from "../tools/tool";
 import { type DockStore, useDock } from "./dock-store";
-import type { DockState, DockTab } from "./model";
+import { contentSizedEdges, type DockState, type DockTab, separatorTouchesLocked } from "./model";
 import { ToolMenu, type ToolMenuItem } from "./ToolMenu";
 import { type TabDrop, useTabDrag } from "./use-tab-drag";
 
 export interface DockTool extends ToolMenuItem {
   /** Allow several tabs of this tool; otherwise opening it again focuses its tab. */
   multiple?: boolean;
+  /** A fixed window (see ToolDefinition.locked). */
+  locked?: true;
   /** A reusable tool draws its own tabs (see ToolDefinition); otherwise the Dock's children do. */
   render?: ToolDefinition["render"];
   onClose?: ToolDefinition["onClose"];
@@ -38,6 +40,12 @@ export interface DockTabProps {
   label?: string;
   /** Name of the tab's × button. Default "Close <title>". */
   closeLabel?: string;
+  /**
+   * Small icon buttons for this tab's own window header, before the Dock's
+   * controls (compact and full headers; the active tab's, in a multi-tab window).
+   * Locked windows have no header, so none.
+   */
+  actions?: ReactNode;
   children: ReactNode;
 }
 
@@ -56,11 +64,18 @@ export interface DockProps {
   emptyState?: ReactNode;
   /** Extra buttons in every group header, before "+". */
   headerActions?: ReactNode;
+  /**
+   * Stacked windows (e.g. a left panel): a single-tab window in a vertical
+   * stack shows a compact header (grip and group label) instead of a tab strip.
+   */
+  compact?: boolean;
   className?: string;
 }
 
 const FULL: Rect = { x: 0, y: 0, width: 1, height: 1 };
-const HEADER = 32;
+/** Header heights: full tab strip, compact group label, locked (none). */
+const HEADER = { full: 32, compact: 24, none: 0 } as const;
+type HeaderKind = keyof typeof HEADER;
 /** Gutter (4px) + border (1px) around each group's body. */
 const INSET = 5;
 const pct = (n: number) => `${n * 100}%`;
@@ -70,12 +85,13 @@ function readTab(element: ReactElement<DockTabProps> | null): DockTabProps {
   return { title: "Untitled", children: element };
 }
 
-function bodyStyle(rect: Rect) {
+function bodyStyle(rect: Rect, header: HeaderKind) {
+  const top = HEADER[header];
   return {
     left: `calc(${pct(rect.x)} + ${INSET}px)`,
-    top: `calc(${pct(rect.y)} + ${INSET + HEADER}px)`,
+    top: `calc(${pct(rect.y)} + ${INSET + top}px)`,
     width: `calc(${pct(rect.width)} - ${INSET * 2}px)`,
-    height: `calc(${pct(rect.height)} - ${INSET * 2 + HEADER}px)`,
+    height: `calc(${pct(rect.height)} - ${INSET * 2 + top}px)`,
   };
 }
 
@@ -85,29 +101,58 @@ export function Dock({
   children,
   emptyState,
   headerActions,
+  compact = false,
   className = "",
 }: DockProps) {
   const state = useDock(dock);
   const ref = useRef<HTMLDivElement>(null);
   const workspace = useCallback(() => ref.current, []);
+  const toolById = new Map<string, DockTool>(tools.map((t) => [t.id, t]));
+  // Locked windows: the store enforces them; a tool's own flag only hides more.
+  const isLockedTool = (toolId: string) =>
+    dock.isLocked(toolId) || toolById.get(toolId)?.locked === true;
+  const lockedGroup = (groupId: string) =>
+    state.groups[groupId]?.tabs.some((t) => isLockedTool(t.tool)) ?? false;
+  // Locked windows at the top and bottom of the stack size to their content;
+  // the other windows share the rest of the height by ratio.
+  const edges = contentSizedEdges(state, isLockedTool);
+  const hasEdges = edges.top.length + edges.bottom.length > 0;
+  const { rest } = edges;
   const { panes: groupRects, dividers } = useMemo(
-    () => computeRects(state.layout.root),
-    [state.layout.root],
+    () => (rest ? computeRects(rest) : { panes: [], dividers: [] }),
+    [rest],
   );
-  const several = groupRects.length > 1;
+  // `rest` drops the top edge from the outer column: map its separators back.
+  const realIndex = (splitId: string, index: number) =>
+    hasEdges && splitId === state.layout.root.id ? index + edges.top.length : index;
+  const resizeGroups = (splitId: string, index: number, delta: number) =>
+    dock.resizeGroups(splitId, realIndex(splitId, index), delta);
+  // Separators bordering a locked window are not drawn (and the store refuses them).
+  const shownDividers = dividers.filter(
+    (d) => !separatorTouchesLocked(state, d.splitId, realIndex(d.splitId, d.index), isLockedTool),
+  );
+  const several = groupRects.length + edges.top.length + edges.bottom.length > 1;
   const maximized = state.layout.maximizedId;
   const rectOf = (groupId: string) =>
     maximized === groupId ? FULL : (groupRects.find((g) => g.id === groupId)?.rect ?? FULL);
+  const contentSized = new Set([...edges.top, ...edges.bottom]);
 
-  const groupDrag = usePaneDrag((groupId, target) =>
-    dock.moveGroup(groupId, target.targetId, target.edge),
-  );
+  const headerOf = (groupId: string): HeaderKind => {
+    if (lockedGroup(groupId)) return "none";
+    const stacked = hasEdges || rectOf(groupId).height < 1;
+    return compact && stacked && state.groups[groupId]?.tabs.length === 1 ? "compact" : "full";
+  };
+  const offered = tools.filter((t) => !t.locked && !dock.isLocked(t.id));
+
+  const groupDrag = usePaneDrag((groupId, target) => {
+    if (!lockedGroup(target.targetId)) dock.moveGroup(groupId, target.targetId, target.edge);
+  });
   const drag = useTabDrag((tabId, drop: TabDrop) => {
+    if (lockedGroup(drop.groupId)) return;
     if (drop.kind === "strip" || drop.edge === "center") dock.moveTab(tabId, drop.groupId);
     else dock.splitTab(tabId, drop.edge, drop.groupId);
   });
 
-  const toolById = new Map<string, DockTool>(tools.map((t) => [t.id, t]));
   // Every tab's strip entry and content, rendered once (by its tool, or the Dock's children).
   const views = new Map<string, DockTabProps>();
   for (const group of Object.values(state.groups)) {
@@ -128,6 +173,7 @@ export function Dock({
     dock.closeTab(tabId);
   };
   const closeGroup = (groupId: string) => {
+    if (lockedGroup(groupId)) return;
     for (const tab of state.groups[groupId]?.tabs ?? []) toolById.get(tab.tool)?.onClose?.(tab);
     dock.closeGroup(groupId);
   };
@@ -136,8 +182,8 @@ export function Dock({
     if (tool && !tool.disabled) dock.openTool(tool, { groupId });
   };
 
-  return (
-    <div ref={ref} data-vt-workspace className={`relative min-h-0 min-w-0 flex-1 ${className}`}>
+  const workspaceBody = (
+    <>
       {groupRects.map(({ id }) => (
         <GroupFrame
           key={id}
@@ -146,9 +192,10 @@ export function Dock({
           rect={rectOf(id)}
           hidden={maximized !== null && maximized !== id}
           several={several}
+          header={headerOf(id)}
           dock={dock}
           views={views}
-          tools={tools}
+          tools={offered}
           onPick={pick(id)}
           onCloseTab={closeTab}
           onCloseGroup={closeGroup}
@@ -163,42 +210,119 @@ export function Dock({
         />
       ))}
       {Object.entries(state.groups).flatMap(([groupId, group]) =>
-        group.tabs.map((tab) => {
-          const view = views.get(tab.id);
-          const visible =
-            group.activeTabId === tab.id && (maximized === null || maximized === groupId);
-          return (
-            <div
-              key={tab.id}
-              id={`vt-dock-panel-${tab.id}`}
-              role="tabpanel"
-              aria-labelledby={`vt-dock-tab-${tab.id}`}
-              data-vt-dock-tab={tab.id}
-              hidden={!visible}
-              className="absolute z-[1] flex min-h-0 min-w-0 flex-col overflow-hidden"
-              style={bodyStyle(rectOf(groupId))}
-              onPointerDownCapture={() => dock.activateGroup(groupId)}
-              onFocusCapture={() => dock.activateGroup(groupId)}
-            >
-              {view?.children}
-            </div>
-          );
-        }),
+        contentSized.has(groupId)
+          ? []
+          : group.tabs.map((tab) => {
+              const view = views.get(tab.id);
+              const visible =
+                group.activeTabId === tab.id && (maximized === null || maximized === groupId);
+              const header = headerOf(groupId);
+              // A locked window has no tab to label its panel; its group's region names it.
+              // Its body renders outside the frame, so it is marked "no drop" too.
+              const panel =
+                header === "none"
+                  ? { "data-vt-no-drop": "" }
+                  : { role: "tabpanel", "aria-labelledby": `vt-dock-tab-${tab.id}` };
+              return (
+                <div
+                  key={tab.id}
+                  id={`vt-dock-panel-${tab.id}`}
+                  {...panel}
+                  data-vt-dock-tab={tab.id}
+                  hidden={!visible}
+                  className="absolute z-[1] flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  style={bodyStyle(rectOf(groupId), header)}
+                  onPointerDownCapture={() => dock.activateGroup(groupId)}
+                  onFocusCapture={() => dock.activateGroup(groupId)}
+                >
+                  {view?.children}
+                </div>
+              );
+            }),
       )}
       {maximized === null &&
-        dividers.map((divider) => (
+        shownDividers.map((divider) => (
           <PaneDivider
             key={`${divider.splitId}:${divider.index}`}
             divider={divider}
             workspace={workspace}
-            onResize={dock.resizeGroups}
+            onResize={resizeGroups}
           />
         ))}
+    </>
+  );
+
+  if (!hasEdges) {
+    return (
+      <div ref={ref} data-vt-workspace className={`relative min-h-0 min-w-0 flex-1 ${className}`}>
+        {workspaceBody}
+      </div>
+    );
+  }
+  const lockedFrame = (id: string) => (
+    <ContentFrame key={id} id={id} state={state} views={views} hidden={maximized !== null} />
+  );
+  return (
+    <div data-vt-dock-stack className={`flex min-h-0 min-w-0 flex-1 flex-col ${className}`}>
+      {edges.top.map(lockedFrame)}
+      <div ref={ref} data-vt-workspace className="relative min-h-0 min-w-0 flex-1">
+        {workspaceBody}
+      </div>
+      {edges.bottom.map(lockedFrame)}
     </div>
   );
 }
 
 Dock.Tab = Tab;
+
+/**
+ * A locked window that sizes to its content: in flow, no header or controls,
+ * never a drop target. Locked windows never move, so its content renders here
+ * rather than flat with the other tabs.
+ */
+function ContentFrame({
+  id,
+  state,
+  views,
+  hidden,
+}: {
+  id: string;
+  state: DockState;
+  views: Map<string, DockTabProps>;
+  hidden: boolean;
+}) {
+  const group = state.groups[id];
+  if (!group) return null;
+  const activeTitle = group.activeTabId ? views.get(group.activeTabId)?.title : undefined;
+  return (
+    <div
+      data-vt-dock-group={id}
+      data-vt-pane={id}
+      data-vt-no-drop=""
+      data-vt-dock-header="none"
+      data-vt-dock-size="content"
+      hidden={hidden}
+      className="shrink-0 p-1"
+    >
+      <section
+        aria-label={activeTitle ?? "Empty group"}
+        className="vt-pane flex min-h-0 min-w-0 flex-col"
+      >
+        {group.tabs.map((tab) => (
+          <div
+            key={tab.id}
+            id={`vt-dock-panel-${tab.id}`}
+            data-vt-dock-tab={tab.id}
+            hidden={group.activeTabId !== tab.id}
+            className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+          >
+            {views.get(tab.id)?.children}
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
 
 function GripIcon() {
   return (
@@ -219,6 +343,7 @@ function GroupFrame({
   rect,
   hidden,
   several,
+  header,
   dock,
   views,
   tools,
@@ -237,6 +362,7 @@ function GroupFrame({
   rect: Rect;
   hidden: boolean;
   several: boolean;
+  header: HeaderKind;
   dock: DockStore;
   views: Map<string, DockTabProps>;
   tools: DockTool[];
@@ -263,10 +389,173 @@ function GroupFrame({
     tabRefs.current[next.id]?.focus();
   };
   const activeTitle = group.activeTabId ? views.get(group.activeTabId)?.title : undefined;
+  const locked = header === "none";
+  const only = group.tabs.length === 1 ? group.tabs[0] : null;
+  const onlyView = only ? views.get(only.id) : undefined;
+  const activeActions = group.activeTabId ? views.get(group.activeTabId)?.actions : undefined;
+  const fullHeader = (
+    <header className="vt-pane-header flex h-8 shrink-0 items-center gap-1 pr-1">
+      <IconButton
+        size="sm"
+        label="Move group"
+        title="Drag to move this group"
+        className="vt-dock-grip ml-0.5"
+        data-vt-drag-handle
+        onPointerDown={onGripPointerDown}
+      >
+        <GripIcon />
+      </IconButton>
+      <div
+        role="tablist"
+        aria-label="Tabs"
+        data-vt-dock-strip={id}
+        className="flex h-full min-w-0 flex-1 items-stretch overflow-x-auto"
+      >
+        {group.tabs.map((tab) => {
+          const view = views.get(tab.id);
+          const selected = group.activeTabId === tab.id;
+          return (
+            <div key={tab.id} className="vt-dock-tab" data-selected={selected}>
+              <button
+                ref={(el) => {
+                  tabRefs.current[tab.id] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`vt-dock-tab-${tab.id}`}
+                aria-controls={`vt-dock-panel-${tab.id}`}
+                aria-selected={selected}
+                aria-label={view?.label}
+                tabIndex={selected ? 0 : -1}
+                className="flex min-w-0 items-center gap-1.5"
+                onClick={() => dock.activateTab(tab.id)}
+                onPointerDown={(event) => onTabPointerDown(tab.id, event)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowRight") step(1);
+                  if (event.key === "ArrowLeft") step(-1);
+                }}
+              >
+                {view?.icon}
+                <span className="truncate">{view?.title}</span>
+                {view?.badge !== undefined && view.badge !== null && (
+                  <span className="vt-dock-badge">{view.badge}</span>
+                )}
+              </button>
+              <IconButton
+                size="sm"
+                label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
+                className="vt-dock-tab-close"
+                onClick={() => onCloseTab(tab.id)}
+              >
+                <CloseIcon />
+              </IconButton>
+            </div>
+          );
+        })}
+      </div>
+      {activeActions}
+      {headerActions}
+      <ToolMenu tools={tools} onPick={onPick} />
+      <IconButton
+        size="sm"
+        label="Split right"
+        disabled={!canSplit}
+        onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "right")}
+      >
+        <SplitRightIcon />
+      </IconButton>
+      <IconButton
+        size="sm"
+        label="Split down"
+        disabled={!canSplit}
+        onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "bottom")}
+      >
+        <SplitDownIcon />
+      </IconButton>
+      <IconButton
+        size="sm"
+        label={isMax ? "Collapse group" : "Expand group"}
+        disabled={!several && !isMax}
+        onClick={() => dock.toggleMaximizeGroup(id)}
+      >
+        {isMax ? <CollapseIcon /> : <ExpandIcon />}
+      </IconButton>
+      <IconButton
+        size="sm"
+        label="Close group"
+        disabled={!several && group.tabs.length === 0}
+        onClick={() => onCloseGroup(id)}
+      >
+        <CloseIcon />
+      </IconButton>
+    </header>
+  );
+  // A single-tab window in a stack: the grip (moves the window, like the full
+  // header's), then its title as a group label, dragged like a tab.
+  const compactHeader = only && (
+    <header
+      data-vt-dock-compact
+      className="vt-pane-header flex h-6 shrink-0 items-center gap-1 pr-1"
+    >
+      <IconButton
+        size="sm"
+        label="Move group"
+        title="Drag to move this group"
+        className="vt-dock-grip ml-0.5"
+        data-vt-drag-handle
+        onPointerDown={onGripPointerDown}
+      >
+        <GripIcon />
+      </IconButton>
+      <div
+        role="tablist"
+        aria-label="Tabs"
+        data-vt-dock-strip={id}
+        className="flex h-full min-w-0 flex-1 items-stretch"
+      >
+        <button
+          type="button"
+          role="tab"
+          id={`vt-dock-tab-${only.id}`}
+          aria-controls={`vt-dock-panel-${only.id}`}
+          aria-selected
+          aria-label={onlyView?.label}
+          className="vt-dock-label flex min-w-0 items-center gap-1.5"
+          onClick={() => dock.activateTab(only.id)}
+          onPointerDown={(event) => onTabPointerDown(only.id, event)}
+        >
+          {onlyView?.icon}
+          <span className="truncate">{onlyView?.title}</span>
+          {onlyView?.badge !== undefined && onlyView.badge !== null && (
+            <span className="vt-dock-badge">{onlyView.badge}</span>
+          )}
+        </button>
+      </div>
+      {onlyView?.actions}
+      {headerActions}
+      <ToolMenu tools={tools} onPick={onPick} />
+      <IconButton
+        size="sm"
+        label={isMax ? "Collapse group" : "Expand group"}
+        onClick={() => dock.toggleMaximizeGroup(id)}
+      >
+        {isMax ? <CollapseIcon /> : <ExpandIcon />}
+      </IconButton>
+      <IconButton
+        size="sm"
+        label={onlyView?.closeLabel ?? `Close ${onlyView?.title ?? "tab"}`}
+        onClick={() => onCloseTab(only.id)}
+      >
+        <CloseIcon />
+      </IconButton>
+    </header>
+  );
   return (
     <div
       data-vt-dock-group={id}
       data-vt-pane={id}
+      data-vt-no-drop={locked ? "" : undefined}
+      data-vt-dock-header={header}
       hidden={hidden}
       className="absolute p-1"
       style={{
@@ -281,111 +570,18 @@ function GroupFrame({
         className="vt-pane flex h-full min-h-0 min-w-0 flex-col"
         onPointerDownCapture={() => dock.activateGroup(id)}
       >
-        <header className="vt-pane-header flex h-8 shrink-0 items-center gap-1 pr-1">
-          <IconButton
-            size="sm"
-            label="Move group"
-            title="Drag to move this group"
-            className="vt-dock-grip ml-0.5"
-            data-vt-drag-handle
-            onPointerDown={onGripPointerDown}
-          >
-            <GripIcon />
-          </IconButton>
-          <div
-            role="tablist"
-            aria-label="Tabs"
-            data-vt-dock-strip={id}
-            className="flex h-full min-w-0 flex-1 items-stretch overflow-x-auto"
-          >
-            {group.tabs.map((tab) => {
-              const view = views.get(tab.id);
-              const selected = group.activeTabId === tab.id;
-              return (
-                <div key={tab.id} className="vt-dock-tab" data-selected={selected}>
-                  <button
-                    ref={(el) => {
-                      tabRefs.current[tab.id] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    id={`vt-dock-tab-${tab.id}`}
-                    aria-controls={`vt-dock-panel-${tab.id}`}
-                    aria-selected={selected}
-                    aria-label={view?.label}
-                    tabIndex={selected ? 0 : -1}
-                    className="flex min-w-0 items-center gap-1.5"
-                    onClick={() => dock.activateTab(tab.id)}
-                    onPointerDown={(event) => onTabPointerDown(tab.id, event)}
-                    onKeyDown={(event) => {
-                      if (event.key === "ArrowRight") step(1);
-                      if (event.key === "ArrowLeft") step(-1);
-                    }}
-                  >
-                    {view?.icon}
-                    <span className="truncate">{view?.title}</span>
-                    {view?.badge !== undefined && view.badge !== null && (
-                      <span className="vt-dock-badge">{view.badge}</span>
-                    )}
-                  </button>
-                  <IconButton
-                    size="sm"
-                    label={view?.closeLabel ?? `Close ${view?.title ?? "tab"}`}
-                    className="vt-dock-tab-close"
-                    onClick={() => onCloseTab(tab.id)}
-                  >
-                    <CloseIcon />
-                  </IconButton>
-                </div>
-              );
-            })}
-          </div>
-          {headerActions}
-          <ToolMenu tools={tools} onPick={onPick} />
-          <IconButton
-            size="sm"
-            label="Split right"
-            disabled={!canSplit}
-            onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "right")}
-          >
-            <SplitRightIcon />
-          </IconButton>
-          <IconButton
-            size="sm"
-            label="Split down"
-            disabled={!canSplit}
-            onClick={() => group.activeTabId && dock.splitTab(group.activeTabId, "bottom")}
-          >
-            <SplitDownIcon />
-          </IconButton>
-          <IconButton
-            size="sm"
-            label={isMax ? "Collapse group" : "Expand group"}
-            disabled={!several && !isMax}
-            onClick={() => dock.toggleMaximizeGroup(id)}
-          >
-            {isMax ? <CollapseIcon /> : <ExpandIcon />}
-          </IconButton>
-          <IconButton
-            size="sm"
-            label="Close group"
-            disabled={!several && group.tabs.length === 0}
-            onClick={() => onCloseGroup(id)}
-          >
-            <CloseIcon />
-          </IconButton>
-        </header>
+        {locked ? null : header === "compact" ? compactHeader : fullHeader}
         <div className="flex min-h-0 flex-1 items-center justify-center text-sm opacity-60">
           {group.tabs.length === 0 && (emptyState ?? "Open a tool with +")}
         </div>
       </section>
-      {groupDropEdge && (
+      {!locked && groupDropEdge && (
         <div aria-hidden="true" className={`vt-pane-drop vt-pane-drop-${groupDropEdge}`} />
       )}
-      {dragTarget?.kind === "group" && (
+      {!locked && dragTarget?.kind === "group" && (
         <div aria-hidden="true" className={`vt-pane-drop vt-pane-drop-${dragTarget.edge}`} />
       )}
-      {dragTarget?.kind === "strip" && (
+      {!locked && dragTarget?.kind === "strip" && (
         <div aria-hidden="true" className="vt-pane-drop vt-pane-drop-strip" />
       )}
     </div>
