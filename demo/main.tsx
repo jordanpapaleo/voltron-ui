@@ -5,10 +5,12 @@ import {
   AppFrame,
   applyTypography,
   createDock,
+  createHistory,
   createPaneLayout,
   createPanelLayout,
   Dock,
   emptyDock,
+  HistoryButtons,
   IconButton,
   IconRail,
   Main,
@@ -29,6 +31,8 @@ import {
   type ToolSettings,
   themesSettingsSection,
   typographySettingsSection,
+  useHistory,
+  useHistoryShortcuts,
   usePanelLayout,
 } from "../src";
 import "./demo.css";
@@ -38,6 +42,9 @@ applyTypography({ defaults: { fontSize: 15 } });
 
 type App = "Forge" | "Helm" | "Judgement" | "Compass" | "Panes";
 const APPS: App[] = ["Forge", "Helm", "Judgement", "Compass", "Panes"];
+
+// Back/Forward: here a "place" is which app shape is showing.
+const appHistory = createHistory<App>({ initial: "Forge" });
 
 const layouts = {
   Forge: createPanelLayout({ storageKey: "demo.forge", left: {}, right: {} }),
@@ -130,7 +137,16 @@ function LeftDock({ app, onSwitch }: { app: App; onSwitch: (app: App) => void })
           }
         >
           {tab.tool === "header" ? (
-            <div className="flex items-center gap-2 px-3 py-2 font-semibold"><img src="/app-icon.png" alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md" />Voltron demo</div>
+            <div className="flex items-center gap-2 px-3 py-2 font-semibold">
+              <img
+                src="/app-icon.png"
+                alt=""
+                width={24}
+                height={24}
+                className="h-6 w-6 shrink-0 rounded-md"
+              />
+              Voltron demo
+            </div>
           ) : tab.tool === "apps" ? (
             <Nav label="Apps">
               <Nav.Body>
@@ -255,6 +271,7 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
     <AppFrame>
       <Toolbar>
         <PanelToggle {...layout.toggle("left")} />
+        <HistoryButtons history={appHistory} />
         <Toolbar.DragRegion>
           <span className="text-[13px] opacity-70">{app}</span>
         </Toolbar.DragRegion>
@@ -347,8 +364,9 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
 }
 
 function Demo() {
-  const [app, setApp] = useState<App>("Forge");
-  return <Shell key={app} app={app} onSwitch={setApp} />;
+  const app = useHistory(appHistory, (s) => s.current);
+  useHistoryShortcuts(appHistory);
+  return <Shell key={app} app={app} onSwitch={(next) => appHistory.push(next)} />;
 }
 
 const root = document.getElementById("root");

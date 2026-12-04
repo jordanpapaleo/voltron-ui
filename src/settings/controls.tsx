@@ -27,7 +27,7 @@ export function SettingRange({
       </span>
       <input
         type="range"
-        className="range range-sm range-primary"
+        className="range range-sm range-primary w-full"
         aria-label={label}
         min={min}
         max={max}
@@ -56,7 +56,7 @@ export function SettingSelect({
     <label className="flex flex-col gap-1 text-sm">
       <span className="font-medium">{label}</span>
       <select
-        className="select select-sm w-full max-w-xs"
+        className="select select-sm w-full"
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}

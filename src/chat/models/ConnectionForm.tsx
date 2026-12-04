@@ -214,7 +214,7 @@ export function ConnectionForm({ actions, editing, onDone }: ConnectionFormProps
         <div className="flex flex-col gap-2">
           <input
             aria-label="Filter models"
-            className="input input-xs"
+            className="input input-xs w-full"
             placeholder="Filter models"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -257,7 +257,7 @@ export function ConnectionForm({ actions, editing, onDone }: ConnectionFormProps
           aria-label="Context window (tokens)"
           type="number"
           min={1}
-          className="input input-xs w-36"
+          className="input input-xs min-w-0 flex-1"
           placeholder="Context (tokens)"
           value={manualWindow}
           onChange={(e) => setManualWindow(e.target.value)}

@@ -4,7 +4,13 @@ export { ContextMenu, type ContextMenuItem } from "./chrome/ContextMenu";
 export { IconButton, type IconButtonProps } from "./chrome/IconButton";
 export { IconRail } from "./chrome/IconRail";
 export { InlineRename } from "./chrome/InlineRename";
-export { AngleDownIcon, PanelIcon, SettingsIcon } from "./chrome/icons";
+export {
+  AngleDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  PanelIcon,
+  SettingsIcon,
+} from "./chrome/icons";
 export { MenuButton, type MenuOption } from "./chrome/MenuButton";
 export { Nav } from "./chrome/Nav";
 export { PanelToggle, type PanelToggleProps } from "./chrome/PanelToggle";
@@ -49,6 +55,17 @@ export {
   stackLayout,
   validateDock,
 } from "./dock/model";
+export {
+  createHistory,
+  DEFAULT_HISTORY_MAX,
+  HistoryButtons,
+  type HistoryButtonsProps,
+  type HistoryOptions,
+  type HistoryState,
+  type HistoryStore,
+  useHistory,
+  useHistoryShortcuts,
+} from "./history";
 export { AppFrame } from "./layout/AppFrame";
 export { type Bounds, clampWidth, DEFAULT_BOUNDS, type Side } from "./layout/bounds";
 export { Main } from "./layout/Main";

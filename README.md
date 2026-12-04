@@ -177,6 +177,35 @@ const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
 - Inline the library in Vitest: `test.server.deps.inline: [/voltron-ui\/dist/]`.
 - Stub `matchMedia` and `ResizeObserver` for xterm.
 
+## Back/Forward history
+
+Browser-style navigation history. Each app decides what a "place" is (a view, a note, a chat, a screen) and keeps its own store; history isn't persisted.
+
+```tsx
+import { createHistory, HistoryButtons, useHistory, useHistoryShortcuts } from "@jordanpapaleo/voltron-ui";
+
+type Place = { view: "home" } | { view: "chat"; chatId: string };
+export const nav = createHistory<Place>({ initial: { view: "home" } }); // same?, max? (default 100)
+
+nav.push({ view: "chat", chatId }); // go somewhere: drops forward steps; false if already there
+const place = useHistory(nav, (s) => s.current); // or useHistory(nav) for the whole state
+// The selector must return a stable value (a field, not a new object/array), or React loops.
+
+<Toolbar>
+  <PanelToggle {...layout.toggle("left")} />
+  <HistoryButtons history={nav} />   {/* ← → with "Back (⌘[)" / "Forward (⌘])" tooltips */}
+  <Toolbar.DragRegion />
+</Toolbar>
+
+function App() {
+  useHistoryShortcuts(nav); // once, at the root
+}
+```
+
+- **Store:** `getState()` returns `{ entries, index, current, canBack, canForward }` (a new object only when something changed). `push(entry)` adds a step, dropping forward steps and the oldest beyond `max`; pushing the current place again (by `same`, default JSON equality) does nothing and returns `false`. `replace(entry)` swaps the current step (redirects). `back()` / `forward()` return `false` at the ends. `reset(entry)` starts over (no-op if history is already just that entry). `subscribe(listener)` for side effects that must follow every move (e.g. selecting a note).
+- **Shortcuts:** ⌘[ / ⌘] and ⌘← / ⌘→, skipped while typing in an input, textarea, select or contenteditable (`isTyping`), during IME composition, and when Shift, Option or Ctrl is held; mouse back/forward buttons (`mouseup` buttons 3 and 4). `useHistoryShortcuts(nav, { enabled: false })` turns them off.
+- **Not steps:** side-panel tab switches and dock rearranging. Push only real places.
+
 ## Settings
 
 Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right. Every app shows the same sections in the same order, and the common ones come from the library.
@@ -242,7 +271,8 @@ Small labelled controls for an app's own sections: `SettingRange`, `SettingSelec
 | `SidePanel` | A controlled, resizable side panel; its `collapsed` slot holds an `IconRail`, and `footer` is a fixed bottom row (e.g. Settings) below the content. |
 | `PanelSeparator`, `usePanelResize` | Drag and arrow-key resizing with preview and commit. |
 | `Main` | The main landmark, with one configurable scroll owner. |
-| `PanelToggle`, `IconButton`, `PanelIcon` | Toolbar and rail buttons. |
+| `PanelToggle`, `IconButton`, `PanelIcon`, `ArrowLeftIcon`, `ArrowRightIcon` | Toolbar and rail buttons. |
+| `createHistory`, `useHistory`, `HistoryButtons`, `useHistoryShortcuts` | Back/Forward navigation history: the store, its toolbar buttons, and the keyboard and mouse shortcuts. |
 | `IconRail` (`.Spacer`, `.Divider`) | The 52px collapsed left column; `footer` is its bordered bottom row. |
 | `Nav` (`.Header`, `.Body`, `.Section`, `.Row`, `.Footer`) | The left nav frame and rows. |
 | `createPanelLayout`, `usePanelLayout`, `validateLayout` | Saved panel state: open/closed and widths, checked on load and clamped to bounds. |

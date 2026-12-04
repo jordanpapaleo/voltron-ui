@@ -202,7 +202,7 @@ export function ChatView({
         className="min-h-0 flex-1 overflow-y-auto"
         style={{ fontSize: "var(--chat-font-size, 14px)" }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-6">
+        <div className="flex flex-col gap-6 px-6 py-6">
           {turns.length === 0 && state?.loaded && (
             <p className="py-16 text-center vt-muted">What should we work on?</p>
           )}
@@ -236,7 +236,7 @@ export function ChatView({
           <div ref={endRef} />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-4">
+      <div className="w-full shrink-0 px-6 pb-4">
         {beforeComposer}
         {running && (
           <div className="mb-2 flex items-center gap-2 text-[12px] vt-muted">
