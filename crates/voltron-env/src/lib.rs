@@ -1,7 +1,8 @@
-//! The PATH a terminal gets. A Finder-launched app has a minimal PATH, so ask
-//! the user's login shell once (capped, so a profile waiting for input can't
-//! hang the app). Ported from Forge's `forge_core::env`.
+//! The environment spawned tools run in. A Finder-launched app has a minimal
+//! PATH, so ask the user's login shell for theirs once.
 
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ const FALLBACK: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin
 pub fn login_path() -> String {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
-        // Capped, so a login profile that waits for input can't hang Forge.
+        // Capped, so a login profile that waits for input can't hang the app.
         let from_shell = output_with_timeout(
             Command::new("/bin/zsh").args(["-lc", "printf %s \"$PATH\""]),
             Duration::from_secs(5),
@@ -87,4 +88,88 @@ pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<(bool, V
 pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<String> {
     let (ok, out, _) = run_with_timeout(cmd, timeout)?;
     ok.then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The first executable named `bin` on `path`.
+pub fn which(bin: &str, path: &str) -> Option<PathBuf> {
+    path.split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join(bin))
+        .find(|p| {
+            p.metadata()
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn which_finds_an_executable_on_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("/nonexistent:{}", dir.path().display());
+        assert_eq!(which("claude", &path), Some(bin));
+    }
+
+    #[test]
+    fn which_skips_non_executables_and_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("claude"), "not exec").unwrap();
+        assert_eq!(which("claude", &dir.path().display().to_string()), None);
+        assert_eq!(which("claude", ""), None);
+    }
+
+    #[test]
+    fn output_with_timeout_returns_stdout() {
+        let out = output_with_timeout(
+            Command::new("/bin/sh").args(["-c", "printf hello"]),
+            Duration::from_secs(5),
+        );
+        assert_eq!(out.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn output_with_timeout_gives_up_on_a_hang() {
+        let start = Instant::now();
+        let out = output_with_timeout(
+            Command::new("/bin/sh").args(["-c", "sleep 10; printf late"]),
+            Duration::from_millis(200),
+        );
+        assert_eq!(out, None);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_timed_out_command_takes_its_children_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("bg.pid");
+        let script = format!("sleep 30 & echo $! > {}; sleep 30", pidfile.display());
+        let out = run_with_timeout(
+            Command::new("/bin/sh").args(["-c", &script]),
+            Duration::from_millis(300),
+        );
+        assert!(out.is_none());
+        std::thread::sleep(Duration::from_millis(200));
+        let pid = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .to_string();
+        let alive = Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "background child {pid} survived the timeout");
+    }
+
+    #[test]
+    fn login_path_includes_system_dirs() {
+        let p = login_path();
+        assert!(p.split(':').any(|d| d == "/usr/bin"), "{p}");
+    }
 }

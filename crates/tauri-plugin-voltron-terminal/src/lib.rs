@@ -3,7 +3,6 @@
 //! `voltron-terminal:default`; the front end uses
 //! `@jordanpapaleo/voltron-ui/terminal/tauri`.
 
-pub mod env;
 pub mod pty;
 
 use std::path::PathBuf;
@@ -62,7 +61,7 @@ fn open(
         cwd: cwd.map(PathBuf::from).unwrap_or_else(home),
         command: command.filter(|c| !c.trim().is_empty()),
         shell: None,
-        path_env: env::login_path(),
+        path_env: voltron_env::login_path(),
     })
 }
 

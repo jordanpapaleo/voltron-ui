@@ -1,20 +1,28 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dock } from "../dock/Dock";
 import { createDock } from "../dock/dock-store";
 import { emptyDock } from "../dock/model";
 import type { TerminalBackend } from "./backend";
+import { TERMINAL_SETTINGS_KEY } from "./settings";
 import { terminalTool } from "./terminal-tool";
 
 const { terms, FakeTerminal } = vi.hoisted(() => {
-  const terms: { writes: string[]; onDataCb: (d: string) => void; disposed: boolean }[] = [];
+  const terms: {
+    writes: string[];
+    onDataCb: (d: string) => void;
+    disposed: boolean;
+    options: Record<string, unknown>;
+  }[] = [];
   class FakeTerminal {
     writes: string[] = [];
     onDataCb: (d: string) => void = () => {};
     disposed = false;
     cols = 80;
     rows = 24;
-    constructor() {
+    options: Record<string, unknown>;
+    constructor(options: Record<string, unknown> = {}) {
+      this.options = { ...options };
       terms.push(this);
     }
     loadAddon() {}
@@ -75,6 +83,7 @@ function fakeBackend() {
 beforeEach(() => {
   terms.length = 0;
   localStorage.clear();
+  document.documentElement.removeAttribute("style");
   globalThis.ResizeObserver = class {
     observe() {}
     disconnect() {}
@@ -222,4 +231,63 @@ it("can be a fixed-command tool with its own id (e.g. a dev server), single-inst
     }),
   );
   expect(screen.getByRole("tab", { name: "zsh" })).toBeInTheDocument();
+});
+
+describe("Terminal settings", () => {
+  it("is the tool's Settings section", () => {
+    const tool = terminalTool({ backend: fakeBackend(), scope: "app" });
+    expect(tool.settings).toMatchObject({ id: "terminal", label: "Terminal" });
+  });
+
+  it("font and text size apply as CSS variables and persist", async () => {
+    const tool = terminalTool({ backend: fakeBackend(), scope: "app" });
+    const view = render(<div>{tool.settings?.render()}</div>);
+    const root = document.documentElement.style;
+    fireEvent.change(screen.getByRole("slider", { name: "Text size" }), {
+      target: { value: "15" },
+    });
+    expect(root.getPropertyValue("--terminal-font-size")).toBe("15px");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Font" }), "Menlo");
+    expect(root.getPropertyValue("--font-mono")).toBe(`"Menlo", ui-monospace, monospace`);
+    expect(JSON.parse(localStorage.getItem(TERMINAL_SETTINGS_KEY) ?? "{}")).toEqual({
+      font: "Menlo",
+      fontSize: 15,
+    });
+    // Reopening Settings shows the saved choice; Default font clears it.
+    view.unmount();
+    render(<div>{tool.settings?.render()}</div>);
+    expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("15");
+    expect(screen.getByRole("combobox", { name: "Font" })).toHaveValue("Menlo");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Font" }), "");
+    expect(root.getPropertyValue("--font-mono")).toBe("");
+  });
+
+  it("saved settings apply when the tool is created, before a terminal opens", () => {
+    localStorage.setItem(TERMINAL_SETTINGS_KEY, JSON.stringify({ font: "SF Mono", fontSize: 11 }));
+    terminalTool({ backend: fakeBackend(), scope: "app" });
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue("--terminal-font-size")).toBe("11px");
+    expect(root.getPropertyValue("--font-mono")).toBe(`"SF Mono", ui-monospace, monospace`);
+  });
+
+  it("nothing saved leaves the app's own variables alone", () => {
+    document.documentElement.style.setProperty("--terminal-font-size", "14px");
+    terminalTool({ backend: fakeBackend(), scope: "app" });
+    expect(document.documentElement.style.getPropertyValue("--terminal-font-size")).toBe("14px");
+  });
+
+  it("open terminals pick up a change", async () => {
+    const { dock, tool } = setup();
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    await waitFor(() => expect(terms).toHaveLength(1));
+    render(<div>{tool.settings?.render()}</div>);
+    fireEvent.change(screen.getByRole("slider", { name: "Text size" }), {
+      target: { value: "17" },
+    });
+    expect(terms[0].options.fontSize).toBe(17);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Font" }), "Menlo");
+    expect(terms[0].options.fontFamily).toBe(`"Menlo", ui-monospace, monospace`);
+  });
 });

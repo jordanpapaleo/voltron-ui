@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Dock } from "../dock/Dock";
 import { createDock } from "../dock/dock-store";
 import { emptyDock } from "../dock/model";
-import { type ToolDefinition, toolsFor } from "./tool";
+import { type ToolDefinition, toolSettingsSections, toolsFor } from "./tool";
 
 const echo = (id: string, label: string, extra: Partial<ToolDefinition> = {}): ToolDefinition => ({
   id,
@@ -81,5 +81,35 @@ describe("Dock with tool definitions", () => {
     const right = screen.getAllByRole("region")[1];
     await userEvent.click(within(right).getByRole("button", { name: "Close group" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("toolSettingsSections", () => {
+  const settings = (id: string, label: string) => ({
+    id,
+    label,
+    render: () => <p>{label} settings</p>,
+  });
+  const defs = [
+    echo("terminal", "Terminal", { settings: settings("terminal", "Terminal") }),
+    echo("chat", "Chat", { settings: settings("models", "Models") }),
+    echo("files", "Files"),
+    echo("dev", "Dev server", { settings: settings("terminal", "Terminal") }),
+    echo("notes", "Notes", { settings: settings("notes", "Notes") }),
+  ];
+
+  it("returns sections for the allowed tools only, in config order", () => {
+    const sections = toolSettingsSections(defs, {
+      right: ["chat", "files", "terminal"],
+      left: ["dev"],
+    });
+    expect(sections.map((s) => s.id)).toEqual(["models", "terminal"]);
+    expect(sections[0].label).toBe("Models");
+    render(<div>{sections[0].render()}</div>);
+    expect(screen.getByText("Models settings")).toBeInTheDocument();
+  });
+
+  it("without a config, every tool's section in definition order, each once", () => {
+    expect(toolSettingsSections(defs).map((s) => s.id)).toEqual(["terminal", "models", "notes"]);
   });
 });

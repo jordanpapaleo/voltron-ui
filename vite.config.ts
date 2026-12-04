@@ -5,13 +5,15 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   build: {
-    // Core UI, plus the terminal tool and its Tauri engine as separate entries,
-    // so the core never pulls in xterm or Tauri.
+    // Core UI, plus the terminal and chat tools (and their Tauri engines) as
+    // separate entries, so the core never pulls in xterm, markdown or Tauri.
     lib: {
       entry: {
         index: "src/index.ts",
         terminal: "src/terminal/index.ts",
         "terminal-tauri": "src/terminal/tauri.ts",
+        chat: "src/chat/index.ts",
+        "chat-tauri": "src/chat/tauri.ts",
       },
       formats: ["es"],
       fileName: (_format, name) => `${name}.js`,
@@ -20,7 +22,15 @@ export default defineConfig({
     // Keep tsc's .d.ts files when rebuilding in watch mode (`build` cleans dist first).
     emptyOutDir: false,
     rollupOptions: {
-      external: ["react", "react-dom", "react/jsx-runtime", /^@xterm\//, /^@tauri-apps\/api/],
+      external: [
+        "react",
+        "react-dom",
+        "react/jsx-runtime",
+        /^@xterm\//,
+        /^@tauri-apps\/api/,
+        /^react-markdown/,
+        /^remark-gfm/,
+      ],
       output: { assetFileNames: "voltron.css" },
     },
   },

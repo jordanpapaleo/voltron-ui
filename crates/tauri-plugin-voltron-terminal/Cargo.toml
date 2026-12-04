@@ -12,6 +12,7 @@ tauri = { version = "2" }
 serde = { version = "1", features = ["derive"] }
 portable-pty = "0.9"
 ulid = "1"
+voltron-env = { path = "../voltron-env" }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

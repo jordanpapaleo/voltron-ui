@@ -6,6 +6,7 @@ import { Dock } from "../dock/Dock";
 import type { DockTab } from "../dock/model";
 import type { ToolContext, ToolDefinition } from "../tools/tool";
 import type { TerminalBackend } from "./backend";
+import { applyTerminalSettings, TerminalSettingsSection } from "./settings";
 import { TerminalView } from "./TerminalView";
 
 interface TerminalData {
@@ -100,7 +101,10 @@ function TerminalSession({
   );
 }
 
-/** The Terminal tool for a Dock: "+" → Terminal opens another session. */
+/**
+ * The Terminal tool for a Dock: "+" → Terminal opens another session. Its
+ * Settings section (font, text size) is shared by every terminal tool.
+ */
 export function terminalTool({
   backend,
   scope,
@@ -110,10 +114,12 @@ export function terminalTool({
   command,
   multiple = true,
 }: TerminalToolOptions): ToolDefinition {
+  applyTerminalSettings();
   return {
     id,
     label,
     multiple,
+    settings: { id: "terminal", label: "Terminal", render: () => <TerminalSettingsSection /> },
     render: (tab, context) => {
       const data = (tab.data ?? {}) as TerminalData;
       return (

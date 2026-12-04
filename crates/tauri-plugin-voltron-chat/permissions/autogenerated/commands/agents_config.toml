@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agents-config"
+description = "Enables the agents_config command without any pre-configured scope."
+commands.allow = ["agents_config"]
+
+[[permission]]
+identifier = "deny-agents-config"
+description = "Denies the agents_config command without any pre-configured scope."
+commands.deny = ["agents_config"]

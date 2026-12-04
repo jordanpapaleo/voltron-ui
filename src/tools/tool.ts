@@ -11,6 +11,14 @@ export interface ToolContext {
   setData(data: unknown): void;
 }
 
+/** A tool's own section in the app's Settings (e.g. Chat's Models). */
+export interface ToolSettings {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  render(): ReactNode;
+}
+
 export interface ToolDefinition {
   id: string;
   label: string;
@@ -23,6 +31,8 @@ export interface ToolDefinition {
   render(tab: DockTab, context: ToolContext): ReactElement<DockTabProps>;
   /** Called when one of its tabs is closed (× or its group closed). */
   onClose?(tab: DockTab): void;
+  /** Its section in Settings; tools sharing a section id show it once. */
+  settings?: ToolSettings;
 }
 
 /** Which tools an app allows in each region, in "+" menu order. */
@@ -39,4 +49,27 @@ export function toolsFor<T extends { id: string }>(
     const definition = byId.get(id);
     return definition ? [definition] : [];
   });
+}
+
+/**
+ * The Settings sections of an app's tools, each once (by section id). With a
+ * config, only tools it allows somewhere, in the order the config lists them;
+ * render each as a `<SettingsDialog.Section>`.
+ */
+export function toolSettingsSections(
+  definitions: ToolDefinition[],
+  config?: ToolConfig,
+): ToolSettings[] {
+  const byId = new Map(definitions.map((d) => [d.id, d]));
+  const ordered = config
+    ? Object.values(config).flatMap((ids) => (ids ?? []).flatMap((id) => byId.get(id) ?? []))
+    : definitions;
+  const seen = new Set<string>();
+  const sections: ToolSettings[] = [];
+  for (const d of ordered) {
+    if (!d.settings || seen.has(d.settings.id)) continue;
+    seen.add(d.settings.id);
+    sections.push(d.settings);
+  }
+  return sections;
 }

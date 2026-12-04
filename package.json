@@ -35,6 +35,14 @@
     "./terminal/tauri": {
       "types": "./dist/terminal/tauri.d.ts",
       "import": "./dist/terminal-tauri.js"
+    },
+    "./chat": {
+      "types": "./dist/chat/index.d.ts",
+      "import": "./dist/chat.js"
+    },
+    "./chat/tauri": {
+      "types": "./dist/chat/tauri.d.ts",
+      "import": "./dist/chat-tauri.js"
     }
   },
   "scripts": {
@@ -74,7 +82,9 @@
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
-    "@xterm/xterm": "6.0.0"
+    "@xterm/xterm": "6.0.0",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "peerDependenciesMeta": {
     "@tauri-apps/api": {

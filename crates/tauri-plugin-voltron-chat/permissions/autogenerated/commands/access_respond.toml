@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-access-respond"
+description = "Enables the access_respond command without any pre-configured scope."
+commands.allow = ["access_respond"]
+
+[[permission]]
+identifier = "deny-access-respond"
+description = "Denies the access_respond command without any pre-configured scope."
+commands.deny = ["access_respond"]

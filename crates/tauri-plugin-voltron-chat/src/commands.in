@@ -1,0 +1,30 @@
+// The plugin's commands: the one list, read by `build.rs` (permissions) and
+// `lib.rs` (`COMMANDS`). `tests/plugin.rs` checks that `generate_handler!`
+// registers exactly these.
+&[
+    "chat_create",
+    "chat_list",
+    "chat_get",
+    "chat_rename",
+    "chat_delete",
+    "chat_events",
+    "chat_send",
+    "chat_stop",
+    "chat_steer",
+    "chat_set_runtime",
+    "chat_set_extra",
+    "chat_folders_set",
+    "chat_pending_access",
+    "access_respond",
+    "attachment_save",
+    "agents_status",
+    "agents_config",
+    "agents_reload",
+    "codex_login_start",
+    "codex_login_cancel",
+    "codex_login_url",
+    "connections_list",
+    "connection_save",
+    "connection_delete",
+    "connection_test",
+]

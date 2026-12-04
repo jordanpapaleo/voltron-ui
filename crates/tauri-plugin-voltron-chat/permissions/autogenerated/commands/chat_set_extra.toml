@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-chat-set-extra"
+description = "Enables the chat_set_extra command without any pre-configured scope."
+commands.allow = ["chat_set_extra"]
+
+[[permission]]
+identifier = "deny-chat-set-extra"
+description = "Denies the chat_set_extra command without any pre-configured scope."
+commands.deny = ["chat_set_extra"]

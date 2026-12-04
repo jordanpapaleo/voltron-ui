@@ -1,8 +1,11 @@
 import "./styles.css";
 
+export { ContextMenu, type ContextMenuItem } from "./chrome/ContextMenu";
 export { IconButton, type IconButtonProps } from "./chrome/IconButton";
 export { IconRail } from "./chrome/IconRail";
-export { PanelIcon, SettingsIcon } from "./chrome/icons";
+export { InlineRename } from "./chrome/InlineRename";
+export { AngleDownIcon, PanelIcon, SettingsIcon } from "./chrome/icons";
+export { MenuButton, type MenuOption } from "./chrome/MenuButton";
 export { Nav } from "./chrome/Nav";
 export { PanelToggle, type PanelToggleProps } from "./chrome/PanelToggle";
 export { SettingsButton } from "./chrome/SettingsButton";
@@ -104,5 +107,7 @@ export {
   type ToolConfig,
   type ToolContext,
   type ToolDefinition,
+  type ToolSettings,
+  toolSettingsSections,
   toolsFor,
 } from "./tools/tool";

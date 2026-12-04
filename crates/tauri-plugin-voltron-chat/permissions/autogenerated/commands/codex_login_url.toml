@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-codex-login-url"
+description = "Enables the codex_login_url command without any pre-configured scope."
+commands.allow = ["codex_login_url"]
+
+[[permission]]
+identifier = "deny-codex-login-url"
+description = "Denies the codex_login_url command without any pre-configured scope."
+commands.deny = ["codex_login_url"]

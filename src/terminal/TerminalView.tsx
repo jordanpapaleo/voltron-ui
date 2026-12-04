@@ -5,11 +5,16 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef } from "react";
 import type { TerminalBackend } from "./backend";
+import { onTerminalSettings } from "./settings";
 
 function cssVar(name: string, fallback: string) {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 }
+
+// The font from the page's CSS variables (Settings › Terminal sets them).
+const fontFamily = () => cssVar("--font-mono", cssVar("--mono-font", "ui-monospace, monospace"));
+const fontSize = () => Number.parseInt(cssVar("--terminal-font-size", "13"), 10) || 13;
 
 export function TerminalView({
   backend,
@@ -21,8 +26,8 @@ export function TerminalView({
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const term = new Terminal({
-      fontFamily: cssVar("--font-mono", cssVar("--mono-font", "ui-monospace, monospace")),
-      fontSize: Number.parseInt(cssVar("--terminal-font-size", "13"), 10) || 13,
+      fontFamily: fontFamily(),
+      fontSize: fontSize(),
       cursorBlink: true,
       theme: {
         background: cssVar("--color-base-100", "#1d232a"),
@@ -63,7 +68,13 @@ export function TerminalView({
     const observer = new ResizeObserver(resize);
     if (host.current) observer.observe(host.current);
     resize();
+    const offSettings = onTerminalSettings(() => {
+      term.options.fontFamily = fontFamily();
+      term.options.fontSize = fontSize();
+      resize();
+    });
     return () => {
+      offSettings();
       observer.disconnect();
       input.dispose();
       unsubscribe();

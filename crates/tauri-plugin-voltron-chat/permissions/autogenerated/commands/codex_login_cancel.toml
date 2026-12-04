@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-codex-login-cancel"
+description = "Enables the codex_login_cancel command without any pre-configured scope."
+commands.allow = ["codex_login_cancel"]
+
+[[permission]]
+identifier = "deny-codex-login-cancel"
+description = "Denies the codex_login_cancel command without any pre-configured scope."
+commands.deny = ["codex_login_cancel"]

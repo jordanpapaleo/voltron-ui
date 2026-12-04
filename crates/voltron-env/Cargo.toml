@@ -1,0 +1,10 @@
+[package]
+name = "voltron-env"
+version = "0.1.0"
+description = "Voltron UI's shared login-shell PATH helpers."
+authors = ["Jordan Papaleo"]
+edition = "2021"
+license = "MIT"
+
+[dev-dependencies]
+tempfile = "3"

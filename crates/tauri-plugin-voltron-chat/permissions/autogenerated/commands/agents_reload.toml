@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agents-reload"
+description = "Enables the agents_reload command without any pre-configured scope."
+commands.allow = ["agents_reload"]
+
+[[permission]]
+identifier = "deny-agents-reload"
+description = "Denies the agents_reload command without any pre-configured scope."
+commands.deny = ["agents_reload"]
