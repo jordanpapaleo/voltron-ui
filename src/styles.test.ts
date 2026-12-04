@@ -28,3 +28,13 @@ it("pane dividers hover like side-panel separators: a thin neutral line, not a p
   expect(divider).toContain("var(--color-base-content) 18%");
   expect(divider).toContain("::after");
 });
+
+it("chat text follows the shared typography size once an app opts in", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  expect(css).toMatch(
+    /:root\[data-vt-typography\]\s*\{\s*--chat-font-size:\s*var\(--vt-font-size\);/,
+  );
+  expect(css).toMatch(
+    /:root\[data-vt-typography\] \.vt-chat-prose\s*\{\s*font-size: var\(--vt-font-size\)/,
+  );
+});

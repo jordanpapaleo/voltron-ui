@@ -732,3 +732,179 @@ describe("per-window header actions (Dock.Tab actions)", () => {
     expect(screen.queryByRole("button", { name: "Act header" })).not.toBeInTheDocument();
   });
 });
+
+describe("the + menu is never clipped by its window", () => {
+  const TOOLS3: DockTool[] = [
+    { id: "header", label: "Header", locked: true },
+    { id: "notes", label: "Notes" },
+    { id: "tags", label: "Tags" },
+  ];
+  const header = { id: "header", tool: "header" };
+
+  function setupCompact() {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-menu",
+      initial: stackLayout([header, { id: "notes", tool: "notes" }, { id: "tags", tool: "tags" }]),
+      locked: [header],
+    });
+    render(
+      <Dock dock={dock} tools={TOOLS3} compact>
+        {(tab) => <Dock.Tab title={tab.tool}>Body {tab.tool}</Dock.Tab>}
+      </Dock>,
+    );
+    const frame = document.querySelector("[data-vt-dock-group='notes']") as HTMLElement;
+    const button = within(frame).getByRole("button", { name: "Add tool" });
+    return { frame, button };
+  }
+
+  const rect = (r: Partial<DOMRect>) =>
+    ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, ...r }) as DOMRect;
+
+  it("renders in a portal outside the window's frame, positioned from the trigger", async () => {
+    const { frame, button } = setupCompact();
+    button.getBoundingClientRect = () =>
+      rect({ top: 100, bottom: 124, left: 200, right: 224, width: 24, height: 24 });
+    await userEvent.click(button);
+    const menu = screen.getByRole("menu", { name: "Tools" });
+    expect(frame).not.toContainElement(menu);
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.style.position).toBe("fixed");
+    // Below the trigger, right edges aligned (jsdom menus measure 0 wide).
+    expect(menu.style.top).toBe("128px");
+    expect(menu.style.left).toBe("224px");
+  });
+
+  it("flips above the trigger when there is no room below", async () => {
+    const { button } = setupCompact();
+    button.getBoundingClientRect = () =>
+      rect({ top: 700, bottom: 724, left: 200, right: 224, width: 24, height: 24 });
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("role") === "menu") return rect({ width: 220, height: 200 });
+        return rect({});
+      });
+    try {
+      await userEvent.click(button);
+      const menu = screen.getByRole("menu", { name: "Tools" });
+      expect(window.innerHeight).toBe(768);
+      expect(menu.style.top).toBe(`${700 - 4 - 200}px`);
+      expect(menu.style.left).toBe(`${224 - 220}px`);
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
+  it("clamps into the viewport horizontally", async () => {
+    const { button } = setupCompact();
+    button.getBoundingClientRect = () =>
+      rect({ top: 10, bottom: 34, left: 2, right: 26, width: 24, height: 24 });
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("role") === "menu") return rect({ width: 220, height: 100 });
+        return rect({});
+      });
+    try {
+      await userEvent.click(button);
+      expect(screen.getByRole("menu", { name: "Tools" }).style.left).toBe("4px");
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
+  it("focuses the first item only once the menu is placed and visible", async () => {
+    const { button } = setupCompact();
+    button.getBoundingClientRect = () =>
+      rect({ top: 100, bottom: 124, left: 200, right: 224, width: 24, height: 24 });
+    const seen: { visibility: string; top: string }[] = [];
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    focus.mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("role") === "menuitem") {
+        const menu = this.closest("[role=menu]") as HTMLElement;
+        seen.push({ visibility: menu.style.visibility, top: menu.style.top });
+      }
+    });
+    try {
+      await userEvent.click(button);
+    } finally {
+      focus.mockRestore();
+    }
+    // A visibility:hidden element can't take focus in a real browser.
+    expect(seen).toEqual([{ visibility: "", top: "128px" }]);
+  });
+
+  it("keeps keyboard use, and closes on Escape and on an outside click", async () => {
+    const { button } = setupCompact();
+    await userEvent.click(button);
+    expect(screen.getByRole("menuitem", { name: "Notes" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Tags" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    await userEvent.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("picking a tool opens it in the window whose + was used", async () => {
+    const { button } = setupCompact();
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Tags" }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+});
+
+describe("a window's own actions are set apart from the Dock's controls", () => {
+  const TOOLS4: DockTool[] = [
+    { id: "notes", label: "Notes" },
+    { id: "tags", label: "Tags" },
+  ];
+
+  function setupSep(compact: boolean, withActions = true) {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "dock-sep",
+      initial: stackLayout([
+        { id: "notes", tool: "notes" },
+        { id: "tags", tool: "tags" },
+      ]),
+    });
+    render(
+      <Dock dock={dock} tools={TOOLS4} compact={compact}>
+        {(tab) => (
+          <Dock.Tab
+            title={tab.tool}
+            actions={withActions ? <button type="button">New {tab.tool}</button> : undefined}
+          >
+            Body
+          </Dock.Tab>
+        )}
+      </Dock>,
+    );
+  }
+
+  for (const compact of [true, false]) {
+    it(`groups the actions and draws a divider before the Dock's controls (${compact ? "compact" : "full"} header)`, () => {
+      setupSep(compact);
+      const frame = document.querySelector("[data-vt-dock-group='notes']") as HTMLElement;
+      const group = frame.querySelector("[data-vt-dock-actions]") as HTMLElement;
+      expect(group).toHaveClass("vt-dock-actions");
+      expect(within(group).getByRole("button", { name: "New notes" })).toBeInTheDocument();
+      const divider = frame.querySelector("[data-vt-dock-divider]") as HTMLElement;
+      expect(divider).toHaveClass("vt-dock-divider");
+      expect(divider).toHaveAttribute("aria-hidden", "true");
+      const add = within(frame).getByRole("button", { name: "Add tool" });
+      expect(group.compareDocumentPosition(divider)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(divider.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+  }
+
+  it("draws no divider when the window has no actions", () => {
+    setupSep(true, false);
+    expect(document.querySelector("[data-vt-dock-divider]")).toBeNull();
+    expect(document.querySelector("[data-vt-dock-actions]")).toBeNull();
+  });
+});

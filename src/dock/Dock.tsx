@@ -324,6 +324,22 @@ function ContentFrame({
   );
 }
 
+/**
+ * A window's own actions, then a thin divider, so they never read as part of
+ * the Dock's controls (its "+" especially).
+ */
+function TabActions({ actions }: { actions: ReactNode }) {
+  if (actions === undefined || actions === null || actions === false) return null;
+  return (
+    <>
+      <div data-vt-dock-actions="" className="vt-dock-actions">
+        {actions}
+      </div>
+      <span data-vt-dock-divider="" aria-hidden="true" className="vt-dock-divider" />
+    </>
+  );
+}
+
 function GripIcon() {
   return (
     <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true">
@@ -453,7 +469,7 @@ function GroupFrame({
           );
         })}
       </div>
-      {activeActions}
+      <TabActions actions={activeActions} />
       {headerActions}
       <ToolMenu tools={tools} onPick={onPick} />
       <IconButton
@@ -531,7 +547,7 @@ function GroupFrame({
           )}
         </button>
       </div>
-      {onlyView?.actions}
+      <TabActions actions={onlyView?.actions} />
       {headerActions}
       <ToolMenu tools={tools} onPick={onPick} />
       <IconButton

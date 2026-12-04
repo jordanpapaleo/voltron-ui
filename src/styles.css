@@ -255,6 +255,20 @@
     font-weight: 500;
     background: color-mix(in srgb, var(--color-base-content) 8%, transparent);
   }
+  /* A window's own actions, set apart from the Dock's controls by a divider. */
+  .vt-dock-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+  }
+  .vt-dock-divider {
+    flex-shrink: 0;
+    width: 1px;
+    height: 14px;
+    margin: 0 6px 0 4px;
+    background: color-mix(in srgb, var(--color-base-content) 16%, transparent);
+  }
   .vt-tool-menu {
     border: 1px solid color-mix(in srgb, var(--color-base-content) 12%, transparent);
     border-radius: 8px;
@@ -297,6 +311,21 @@
     opacity: 0.2;
   }
 
+  /* Typography (Settings › Typography): once an app calls applyTypography(),
+     :root has data-vt-typography and these variables, and app text follows.
+     Chrome with its own fixed sizes (tabs, labels) keeps them. */
+  :root[data-vt-typography] body {
+    font-family: var(--vt-font-family);
+    font-size: var(--vt-font-size);
+    line-height: var(--vt-line-height);
+  }
+  /* Content surfaces (note body, editor, reading views) opt in explicitly. */
+  .vt-text {
+    font-family: var(--vt-font-family, inherit);
+    font-size: var(--vt-font-size, inherit);
+    line-height: var(--vt-line-height, inherit);
+  }
+
   /* Agent prose (markdown) in the chat. */
   .vt-chat-prose {
     line-height: 1.6;
@@ -335,5 +364,15 @@
   .vt-chat-prose a {
     color: var(--color-primary);
     text-decoration: underline;
+  }
+
+  /* Chat follows Settings › Typography too: user turns and the composer read
+     --chat-font-size, so it tracks the shared size; replies use it directly. */
+  :root[data-vt-typography] {
+    --chat-font-size: var(--vt-font-size);
+  }
+  :root[data-vt-typography] .vt-chat-prose {
+    font-size: var(--vt-font-size);
+    line-height: var(--vt-line-height);
   }
 }

@@ -3,6 +3,7 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AppFrame,
+  applyTypography,
   createDock,
   createPaneLayout,
   createPanelLayout,
@@ -12,18 +13,28 @@ import {
   IconRail,
   Main,
   Nav,
+  orderSettingsSections,
   Pane,
   PanelSeparator,
   PanelToggle,
   PaneWorkspace,
   SettingsButton,
+  SettingsDialog,
+  SettingToggle,
   SidePanel,
   singlePane,
   stackLayout,
+  THEMES,
   Toolbar,
+  type ToolSettings,
+  themesSettingsSection,
+  typographySettingsSection,
   usePanelLayout,
 } from "../src";
 import "./demo.css";
+
+// Shared Settings › Typography: applied at boot, before the first render.
+applyTypography({ defaults: { fontSize: 15 } });
 
 type App = "Forge" | "Helm" | "Judgement" | "Compass" | "Panes";
 const APPS: App[] = ["Forge", "Helm", "Judgement", "Compass", "Panes"];
@@ -112,14 +123,14 @@ function LeftDock({ app, onSwitch }: { app: App; onSwitch: (app: App) => void })
           title={LEFT_TOOLS.find((t) => t.id === tab.tool)?.label ?? tab.tool}
           actions={
             tab.tool === "notes" ? (
-              <IconButton size="sm" label="Add note">
-                +
+              <IconButton size="sm" label="New note">
+                <NoteIcon />
               </IconButton>
             ) : undefined
           }
         >
           {tab.tool === "header" ? (
-            <div className="px-3 py-2 font-semibold">Voltron demo</div>
+            <div className="flex items-center gap-2 px-3 py-2 font-semibold"><img src="/app-icon.png" alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md" />Voltron demo</div>
           ) : tab.tool === "apps" ? (
             <Nav label="Apps">
               <Nav.Body>
@@ -160,6 +171,71 @@ function RightDock() {
   );
 }
 
+/** A window's own action uses its own glyph: "+" is the Dock's add-tool control. */
+function NoteIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" />
+      <path d="M14 3v5h5M12 11v6M9 14h6" />
+    </svg>
+  );
+}
+
+/**
+ * Settings in the shared order: General first, then the library's common
+ * sections (Typography, Themes), then the app's own (About).
+ */
+function DemoSettings({
+  theme,
+  onTheme,
+  onClose,
+}: {
+  theme: string;
+  onTheme: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [compactRows, setCompactRows] = useState(false);
+  const sections: ToolSettings[] = orderSettingsSections([
+    { id: "about", label: "About", render: () => <p className="text-sm">Voltron UI demo.</p> },
+    themesSettingsSection({
+      value: theme,
+      onChange: onTheme,
+      themes: THEMES.filter((t) => t.id === "light" || t.id === "dark"),
+    }),
+    typographySettingsSection(),
+    {
+      id: "general",
+      label: "General",
+      render: () => (
+        <SettingToggle label="Compact rows" checked={compactRows} onChange={setCompactRows} />
+      ),
+    },
+  ]);
+  return (
+    <SettingsDialog onClose={onClose}>
+      {sections.map((section) => (
+        <SettingsDialog.Section
+          key={section.id}
+          id={section.id}
+          label={section.label}
+          icon={section.icon}
+        >
+          {section.render()}
+        </SettingsDialog.Section>
+      ))}
+    </SettingsDialog>
+  );
+}
+
 function Dot() {
   return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
 }
@@ -169,8 +245,12 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
   const [listWidth, setListWidth] = useState(260);
   const [listPreview, setListPreview] = useState<number | null>(null);
   const [theme, setTheme] = useState("dark");
+  const chooseTheme = (next: string) => {
+    document.documentElement.dataset.theme = next;
+    setTheme(next);
+  };
   // The Settings gear lives in the panel's footer (and the rail's): never in a closable window.
-  const [settingsNote, setSettingsNote] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   return (
     <AppFrame>
       <Toolbar>
@@ -180,11 +260,7 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
         </Toolbar.DragRegion>
         <IconButton
           label="Toggle theme"
-          onClick={() => {
-            const next = theme === "dark" ? "light" : "dark";
-            document.documentElement.dataset.theme = next;
-            setTheme(next);
-          }}
+          onClick={() => chooseTheme(theme === "dark" ? "light" : "dark")}
         >
           <Dot />
         </IconButton>
@@ -194,7 +270,7 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
         <SidePanel
           {...layout.panel("left")}
           collapsed={
-            <IconRail footer={<SettingsButton onClick={() => setSettingsNote(true)} />}>
+            <IconRail footer={<SettingsButton onClick={() => setSettingsOpen(true)} />}>
               {APPS.map((a) => (
                 <button
                   key={a}
@@ -221,7 +297,7 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
               </IconButton>
             </IconRail>
           }
-          footer={<SettingsButton onClick={() => setSettingsNote(true)} />}
+          footer={<SettingsButton onClick={() => setSettingsOpen(true)} />}
         >
           <div className="flex h-full min-h-0 flex-col p-1">
             <LeftDock app={app} onSwitch={onSwitch} />
@@ -252,8 +328,8 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
             </>
           ) : (
             <p>
-              {app} main content. Panels stay open in a narrow window; close them yourself.
-              {settingsNote && " Settings would open here."}
+              {app} main content. Panels stay open in a narrow window; close them yourself. This
+              text follows Settings › Typography.
             </p>
           )}
         </Main>
@@ -263,6 +339,9 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
           </div>
         </SidePanel>
       </AppFrame.Body>
+      {settingsOpen && (
+        <DemoSettings theme={theme} onTheme={chooseTheme} onClose={() => setSettingsOpen(false)} />
+      )}
     </AppFrame>
   );
 }

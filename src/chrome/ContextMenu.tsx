@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 export type ContextMenuItem =
   | {
@@ -155,7 +156,9 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     setSubmenuFlipped(window.innerWidth - rect.right < 164);
   }, [x, y]);
 
-  return (
+  // A portal on <body>: a parent's overflow, rounded card or stacking context
+  // (e.g. a Dock window) can't clip or cover it.
+  return createPortal(
     <div
       ref={ref}
       role="menu"
@@ -289,6 +292,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           </button>
         );
       })}
-    </div>
+    </div>,
+    document.body,
   );
 }

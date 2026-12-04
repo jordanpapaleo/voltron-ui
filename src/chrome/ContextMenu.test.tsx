@@ -134,3 +134,21 @@ describe("ContextMenu keyboard", () => {
     Object.defineProperty(window, "innerHeight", { configurable: true, value: previousHeight });
   });
 });
+
+describe("ContextMenu placement", () => {
+  it("renders in a portal on <body>, so a window's card or stacking never clips it", () => {
+    const { container } = render(
+      <div style={{ overflow: "hidden" }}>
+        <ContextMenu
+          x={10}
+          y={10}
+          onClose={vi.fn()}
+          items={[{ kind: "action", label: "Open", onClick: vi.fn() }]}
+        />
+      </div>,
+    );
+    const menu = screen.getByRole("menu");
+    expect(container).not.toContainElement(menu);
+    expect(menu.parentElement).toBe(document.body);
+  });
+});

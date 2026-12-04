@@ -1,5 +1,7 @@
 # Voltron UI
 
+<img src="assets/voltron-icon.png" alt="Voltron UI combined lion" width="128" />
+
 Shared UI for Forge, Helm, Judgement and Compass: one look, one behavior, fixed in one place.
 
 The library is small, controlled React parts that each app composes. The app owns its content and state; Voltron owns the frame, the panel behavior and the styling.
@@ -108,6 +110,9 @@ const TOOLS = [{ id: "chat", label: "Chat", multiple: true }, { id: "changes", l
 ```
 
 - **Window actions:** `<Dock.Tab actions={<IconButton size="sm" label="Add folder">…</IconButton>}>` puts the tool's own small icon buttons in its window's header, before the Dock's controls. Order: the tab's `actions`, then the Dock-wide `headerActions`, then "+" and the rest. Works in full and compact headers; in a multi-tab window the active tab's actions show. Locked windows have no header, so they show none.
+  - A small gap and a thin divider separate the tab's `actions` from the Dock's controls, in both headers.
+  - **Don't use the plain "+" glyph for a tool action** (e.g. "New project"): "+" is the Dock's add-tool control, and two side by side read as one. Use a distinct icon (a document-plus, folder-plus, pencil…) and a specific label.
+- **The "+" menu** opens in a portal on `<body>`, at a fixed position under its button (right edges aligned). It flips above the button when there's no room below and stays inside the viewport, so a window's rounded card never clips it and it can overlap other windows. Arrow keys, Enter, Escape (focus back to "+"), Tab (closes) and outside clicks work as before. `ContextMenu` (and `MenuButton`, `ChatMenu`) also render in a portal.
 - **Opening tools:** "+" opens a tool as a new tab. A tool without `multiple` that is already open gets focused instead, and `dock.openTool(tool)` does the same for deep links.
 - **Rearranging:** drag a tab onto another group's tab strip or center to move it there, or onto a group's edge to split there. Drag a group by its ⠿ grip onto another group's edge to place it on that side, or onto its center to merge its tabs into that group.
 - **Drop targets:** the center zone is the middle half of a group, the gutters between groups count as the nearest group, and nothing is disabled. Dropping onto the group you're dragging from is allowed and changes nothing.
@@ -174,21 +179,59 @@ const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
 
 ## Settings
 
-Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right.
+Every app's Settings window is a `SettingsDialog`: sections listed on the left, the chosen one on the right. Every app shows the same sections in the same order, and the common ones come from the library.
 
 ```tsx
-<SettingsDialog onClose={close} defaultSection="themes">
-  <SettingsDialog.Section id="typography" label="Typography" icon={…}>
-    <SettingRange label="Text size" value={size} min={12} max={20} onChange={setSize} />
-    <SettingSelect label="Font" value={font} options={["SF Mono", "Menlo"]} onChange={setFont} />
-  </SettingsDialog.Section>
-  <SettingsDialog.Section id="themes" label="Themes">
-    <ThemePicker value={themeId} onChange={setTheme} />
-  </SettingsDialog.Section>
+import {
+  orderSettingsSections, SettingsDialog, themesSettingsSection, toolSettingsSections,
+  typographySettingsSection, type ToolSettings,
+} from "@jordanpapaleo/voltron-ui";
+
+const sections: ToolSettings[] = orderSettingsSections([
+  { id: "general", label: "General", icon: <SlidersIcon />, render: () => <GeneralTab /> },
+  typographySettingsSection(),
+  themesSettingsSection({ value: themeId, onChange: setTheme }),
+  ...toolSettingsSections(TOOLS, CONFIG), // Models (Chat), Terminal
+  { id: "sync", label: "Sync", render: () => <SyncTab /> }, // the app's own
+]);
+
+<SettingsDialog onClose={close} defaultSection="general">
+  {sections.map((s) => (
+    <SettingsDialog.Section key={s.id} id={s.id} label={s.label} icon={s.icon}>
+      {s.render()}
+    </SettingsDialog.Section>
+  ))}
 </SettingsDialog>
 ```
 
-The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) is shared, so a theme looks the same in every app. Each app still decides where its choice is saved.
+### Order
+
+`orderSettingsSections(sections, idOf?)` returns a new array: **General** first, then the common sections in `COMMON_SETTINGS_ORDER` (`general`, `typography`, `themes`, `models`, `terminal`, keyed by section id; any missing are skipped), then the app's own sections in the order given. Pass `idOf` for items whose id isn't `.id`.
+
+### Typography (shared)
+
+One Typography section for every app: **Font** (System / Serif / Mono), **Font size** (12–24px), **Line height** (1.2–2.2), a preview sentence, and **Restore Defaults**.
+
+```tsx
+// main.tsx, before the first render (like applyTerminalSettings):
+applyTypography({
+  defaults: { fontSize: 16, lineHeight: 1.7 },        // optional; library default: system, 14px, 1.6
+  migrateFrom: () => ({ fontSize: oldSettings.fontSize }), // optional; runs once
+});
+```
+
+- **Saved** in localStorage under `voltron.typography` (only what the user changed). Values are validated on load: unknown fonts and keys are dropped, numbers are clamped into range.
+- **Applied** as CSS variables on `:root`: `--vt-font-family`, `--vt-font-size` (px) and `--vt-line-height` (unitless). `applyTypography` also sets `data-vt-typography` on `:root`, which opts the page into the library's typography styles: `body` text, `.vt-text` (put it on content surfaces such as a note editor or reading view) and chat prose all follow. Chrome with its own fixed sizes (tab strips, labels) doesn't change.
+- **When adopting, remove the app's own `body` (and `html`/`#root`) `font-family`, `font-size` and `line-height` rules.** The library's rules sit in `@layer components`, so any unlayered app rule for the same properties wins silently and the setting appears to do nothing. Content surfaces with their own typography should use `.vt-text` (or `var(--vt-…)`) instead of their own font variables.
+- **`migrateFrom`** copies an app's old saved values the first time (nothing saved under `voltron.typography` yet). Its result, even empty, is saved, so it never runs again, and Restore Defaults never re-imports.
+- **`typographySettingsSection({ defaults? })`** returns `{ id: "typography", label: "Typography", icon, render }`. `<TypographySettings />` is the section's body on its own. Without `defaults`, both use the ones given to `applyTypography`.
+- **Code:** `getTypography()`, `setTypography(patch)`, `resetTypography()`, `onTypography(listener)`.
+
+### Themes
+
+The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) is shared, so a theme looks the same in every app. Each app still decides where its choice is saved: `themesSettingsSection({ value, onChange, themes? })` wraps `ThemePicker` as the `themes` section; build it during render with the current value.
+
+Small labelled controls for an app's own sections: `SettingRange`, `SettingSelect`, `SettingToggle`.
 
 ## What's in the box
 

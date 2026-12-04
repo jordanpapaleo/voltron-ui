@@ -101,12 +101,38 @@ export {
 } from "./panes/pane-layout";
 export { SettingRange, SettingSelect, SettingToggle } from "./settings/controls";
 export {
+  COMMON_SETTINGS_ORDER,
+  orderSettingsSections,
+  PaletteIcon,
+  themesSettingsSection,
+} from "./settings/order";
+export {
   SettingsDialog,
   type SettingsDialogProps,
   type SettingsSectionProps,
 } from "./settings/SettingsDialog";
 export { ThemePicker } from "./settings/ThemePicker";
 export { applyTheme, findTheme, injectThemeStyles, THEMES, type Theme } from "./settings/themes";
+export {
+  applyTypography,
+  DEFAULT_TYPOGRAPHY,
+  fontFamilyOf,
+  getTypography,
+  onTypography,
+  resetTypography,
+  setTypography,
+  TYPOGRAPHY_FONT_SIZE,
+  TYPOGRAPHY_FONTS,
+  TYPOGRAPHY_KEY,
+  TYPOGRAPHY_LINE_HEIGHT,
+  type TypographyFont,
+  TypographyIcon,
+  type TypographyOptions,
+  TypographySettings,
+  type TypographyValues,
+  typographySettingsSection,
+  validateTypography,
+} from "./settings/typography";
 export {
   type Region,
   type ToolConfig,
