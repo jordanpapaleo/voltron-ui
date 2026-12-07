@@ -22,7 +22,8 @@ export default defineConfig({
       fileName: (_format, name) => `${name}.js`,
     },
     cssCodeSplit: false,
-    // Keep tsc's .d.ts files when rebuilding in watch mode (`build` cleans dist first).
+    // Keep tsc's .d.ts files when rebuilding in watch mode. `npm run build`
+    // builds into a fresh temporary folder instead (scripts/build.mjs).
     emptyOutDir: false,
     rollupOptions: {
       external: [
@@ -40,6 +41,7 @@ export default defineConfig({
         // (Helm's WikiLink) must share the editor's @tiptap/core and prosemirror.
         /^@tiptap\//,
         /^tiptap-markdown/,
+        /^prosemirror-markdown/,
         /^markdown-it/,
         /^lowlight/,
         // Loaded on first diagram (dynamic import), so the app splits it out.

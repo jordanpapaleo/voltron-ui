@@ -1,5 +1,5 @@
 // `@jordanpapaleo/voltron-ui/terminal`: the reusable Terminal tool.
-export type { OpenTerminal, TerminalBackend } from "./backend";
+export type { OpenTerminal, TerminalBackend, TerminalSnapshot } from "./backend";
 export {
   applyTerminalSettings,
   getTerminalSettings,
@@ -12,4 +12,4 @@ export {
   TerminalSettingsSection,
 } from "./settings";
 export { TerminalView } from "./TerminalView";
-export { type TerminalToolOptions, terminalTool } from "./terminal-tool";
+export { type TerminalData, type TerminalToolOptions, terminalTool } from "./terminal-tool";

@@ -28,3 +28,17 @@ it("can ask about one scope only", async () => {
   await expect(confirmDiscardUnsaved(confirm, "w1")).resolves.toBe(false);
   expect(unsavedFiles("w1")).toHaveLength(1);
 });
+
+it("unsavedFiles filters by folder", async () => {
+  setUnsavedFile("a", { scopeId: "w1", folderId: "f1", path: "src/a.ts" });
+  setUnsavedFile("b", { scopeId: "w1", folderId: "f2", path: "main.tf" });
+  expect(unsavedFiles("w1", { folderIds: ["f2"] })).toEqual([
+    { scopeId: "w1", folderId: "f2", path: "main.tf" },
+  ]);
+  expect(unsavedFiles("w1", { folderIds: [] })).toEqual([]);
+  // Removing folder f2 asks only about its file.
+  const confirm = vi.fn(async () => false);
+  await expect(confirmDiscardUnsaved(confirm, "w1", { folderIds: ["f2"] })).resolves.toBe(false);
+  expect(confirm).toHaveBeenCalledWith("Discard unsaved changes to main.tf?");
+  await expect(confirmDiscardUnsaved(confirm, "w1", { folderIds: ["f9"] })).resolves.toBe(true);
+});

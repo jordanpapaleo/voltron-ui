@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::Connection;
 
 pub use chats::{Chat, ChatStatus, RUNTIMES};
-pub use events::StoredEvent;
-pub use migrate::MIGRATED_FROM_FORGE;
+pub use events::{unfinished_turns, StoredEvent};
+pub use migrate::{MIGRATED_FROM_FORGE, UNREADABLE_FORGE_CONNECTIONS};
 
 const MIGRATIONS: &[&str] = &["
 CREATE TABLE chats (

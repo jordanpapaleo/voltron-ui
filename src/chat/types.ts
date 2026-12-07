@@ -96,7 +96,12 @@ export interface StoredEvent {
 /** The agent asked to use a folder the chat doesn't have. */
 export interface AccessRequest {
   id: string;
+  /** The real folder Allow grants (symlinks resolved). */
   path: string;
+  /** The folder as the agent named it; differs from `path` when it went through a symlink. */
+  requested?: string;
+  /** Set when the folder `requested` led to changed before Allow: where it led then. */
+  changedFrom?: string;
   reason: string;
   /** False when the folder doesn't exist (it can't be allowed). */
   exists: boolean;

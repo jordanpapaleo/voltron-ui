@@ -8,6 +8,14 @@ The library is small, controlled React parts that each app composes. The app own
 
 ## Install
 
+The apps build against a sibling checkout (`../voltron-ui`): npm `file:../voltron-ui` and the Rust crates' path deps. Its entry points live in `dist/`, which git doesn't track, so a fresh clone must be built before any app can use it. In CI and before an app release, run:
+
+```bash
+../voltron-ui/scripts/bootstrap.sh   # npm ci (its prepare builds dist/), then checks every export exists
+```
+
+`npm ci` or `npm install` inside voltron-ui builds `dist/` when it is missing (the `prepare` script). npm also runs that `prepare` when an app installs `file:../voltron-ui`: it leaves an existing `dist/` alone (never rebuilding under a running `build:watch`), and on a checkout that was never installed it stops with a message to run `scripts/bootstrap.sh` first. To pick up library changes, run `npm run build` (or `build:watch`) in voltron-ui. `npm run build` never removes `dist/` while it works, so an app's tests running at the same time always find a complete build.
+
 While developing alongside the apps, link the local checkout and rebuild on change:
 
 ```bash
@@ -22,6 +30,15 @@ Releases are installed from a pinned GitHub Release asset, never a branch:
 ```bash
 npm install https://github.com/jordanpapaleo/voltron-ui/releases/download/vX.Y.Z/jordanpapaleo-voltron-ui-X.Y.Z.tgz
 ```
+
+Add Voltron's Vite plugin. In dev and in builds it sets `resolve.dedupe` to `VOLTRON_DEDUPE` (every Voltron peer dependency, plus ProseMirror), so the app and the library share one React, TipTap and ProseMirror. In dev it also reloads the app when `voltron.css` is rebuilt:
+
+```ts
+import voltronDevReload from "@jordanpapaleo/voltron-ui/vite";
+export default defineConfig({ plugins: [react(), tailwindcss(), voltronDevReload()] });
+```
+
+Dedupe resolves each package from the app's own root, so **the app installs the peers it uses**. An app that uses `/markdown` (or opens markdown files in the `code` Editor) must install the editor peers listed under the markdown editor's dependencies below. It can no longer find them inside a linked `voltron-ui/node_modules`.
 
 Then add the stylesheet and let Tailwind see the components' classes. The apps use Tailwind 4 and daisyUI 5. In the app's main CSS file, write the `@source` path relative to that file:
 
@@ -171,6 +188,16 @@ const centerDock = createDock({
 - **A pinned tab can't be closed**, unlike a locked window it is an ordinary tab: it has a tab strip entry, moves, splits and shares its window with other tabs. It has no close button, isn't offered in "+", and Close group on its window closes only the other tabs (asking their tools first). With only the pinned tab open, Close group is hidden, so the header shows just "+" (and the grip, unless `controls={{ grip: false }}`).
 - Give the tool `pinned: true` and pass its tab to `createDock({ pinned })`. The store refuses to close it, and on load a pinned tab missing from a saved dock is put back first in the active window (`ensurePinned`), matched by tool.
 
+### Dropping saved tabs of tools that no longer exist
+
+Pass `knownTools` to `createDock` with every tool id the app can render. On load, saved tabs whose tool isn't listed are closed (windows left empty close too, except the last), and `wasRestored` is `false` for them. Include tools that are only sometimes usable, such as one that needs an open folder, or their saved tabs are lost.
+
+```tsx
+createDock({ storageKey: "myapp.dock.right", initial, knownTools: TOOLS.map((t) => t.id) });
+```
+
+`pruneUnknownTools(state, ids)` is the same pruning as a pure function. Omit `knownTools` to keep every saved tab.
+
 ## Tools (reusable blocks) and the Terminal
 
 A tool is defined once (`ToolDefinition`: id, label, icon, `multiple`, `render(tab, context)` that returns a `<Dock.Tab>`, and an optional `onClose`). Each app lists the tools it allows in each region:
@@ -186,8 +213,17 @@ const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
 <Dock dock={rightDock} tools={toolsFor("right", TOOLS, CONFIG)} />
 ```
 
+**`render` must depend only on `(tab, context)`.** The Dock memoizes each tab's rendered element on the dock state, `tools`, `children` and the store, so its own re-renders (a divider drag preview, a tab drag) don't re-render every tool. A host that passes a stable `tools` array and no `children` therefore won't re-run `render` when some other value changes. A tool that shows changing outside data (a store, settings, a backend) reads it inside the element it returns, with a hook or a subscription, not in `render` itself.
+
 **Terminal:**
-- **Sessions:** each tab is a shell session (or a fixed `command`, e.g. a dev server). Sessions keep running while tabs are hidden or moved, reattach after a remount, and start fresh after an app restart. Closing the tab ends the session.
+- **Sessions:** each tab is a shell session (or a fixed `command`, e.g. a dev server). Sessions keep running while tabs are hidden or moved, reattach after a remount, and close with the tab.
+- **After an app restart:**
+  - A shell tab whose session is gone starts a fresh shell.
+  - A command tab never re-runs by itself. This covers a tab opened with `{ data: { command } }` and a tab of a tool with a `command`. It shows "Session ended" with Restart, and only Restart runs the command.
+  - A tool-level `command` restarts on its own only with `autoStart: true` (for services such as a dev server). A tab's own `command` never does.
+  - "Restored" comes from the Dock: `ToolContext.restored` / `DockStore.wasRestored(tabId)`.
+- **Errors:** a session that can't start shows "Couldn't start: <reason>" in the tab and is passed to `onError`.
+- **Tab data:** `TerminalData` (`{ sessionId?, title?, command? }`) is exported for apps that open terminal tabs themselves.
 - **Engine:** the Rust plugin in `crates/tauri-plugin-voltron-terminal`.
   1. Add the crate: by path while linked, by git tag at release.
   2. Register it with `.plugin(tauri_plugin_voltron_terminal::init())`.
@@ -195,14 +231,22 @@ const CONFIG: ToolConfig = { right: ["terminal"] };   // left / center / right
 - **Entry points:** `@jordanpapaleo/voltron-ui/terminal` (xterm) and `/terminal/tauri` (Tauri) are separate, so the core import never pulls them in.
 
 **Testing an app** that links Voltron:
-- Add `@tauri-apps/api` to `resolve.dedupe`.
+- `voltronDevReload()` in the Vite config supplies `resolve.dedupe` in Vitest too.
 - Inline the library in Vitest: `test.server.deps.inline: [/voltron-ui\/dist/]`.
 - Stub `matchMedia` and `ResizeObserver` for xterm.
+- Module singletons persist across the tests in a file. Reset them in `beforeEach`: the chat client from `createChatClient`/`tauriChatClient` (`chats.reset()`) and a folder lookup from `createFolderLookup` (`chatFolder.reset()`).
+
+**Chat in an app:**
+- `tauriChatClient()` (from `/chat/tauri`) makes the app's chat engine and shared store on first use: `chats.backend()`, `chats.store()`.
+- `createFolderLookup(lookup, onError, message)` with `useChatFolder(lookup, enabled?)` gives new chats their starting folder.
+  - The app passes the lookup (for example its own chat folder in app data), so its folder policy stays explicit.
+  - `useChatFolder` is `null` until the lookup settles, so Chat waits for it.
 
 ## Markdown editor (`/markdown`)
 
 `@jordanpapaleo/voltron-ui/markdown` is a markdown editor with two surfaces over one text: **rendered** (TipTap rich text) and **source** (the raw markdown in a textarea). `MarkdownModeToggle` switches between them. It was ported from Helm's note editor and includes:
 - code blocks with language colouring and a language picker;
+- underline and highlight, saved as `<u>…</u>` and `==…==`. These are the only markup recognised beyond CommonMark: note HTML stays off, so any other tag (`<b>`, `<script>`, `<u class=…>`) stays literal text;
 - Mermaid diagrams, which show the diagram until **Edit source**;
 - find and replace;
 - block commands: ⌘⇧D duplicate, ⌘⇧K delete, ⌥↑ / ⌥↓ move;
@@ -263,8 +307,8 @@ The handle:
 **Extension rule:** app extensions (`extensions`) may add decorations, plugins and keymaps. They must not add nodes, marks or markdown specs, or a no-edit round trip stops being byte-identical. They are read when the rendered surface mounts.
 
 **Dependencies and dedupe:**
-- TipTap, `tiptap-markdown`, `markdown-it`, `markdown-it-task-lists`, `lowlight`, `mermaid` and `dompurify` are optional **peer dependencies**. Install them in the app at the versions in `package.json`.
-- The app's extensions must share the editor's single copy of `@tiptap/core` and ProseMirror. An app that links Voltron (`file:../voltron-ui`) must add these to Vite `resolve.dedupe`:
+- TipTap, `tiptap-markdown`, `markdown-it`, `markdown-it-task-lists`, `lowlight`, `mermaid` and `dompurify` are optional **peer dependencies**. An app that uses the editor must install them, at the versions in `package.json`. Voltron's Vite plugin dedupes them from the app's root, so nothing is borrowed from a linked checkout.
+- The app's extensions must share the editor's single copy of `@tiptap/core` and ProseMirror. `voltronDevReload()` adds all of these to Vite `resolve.dedupe` (as `VOLTRON_DEDUPE`). An app that configures Vite without the plugin must list them itself:
   - `@tiptap/core`, `@tiptap/pm`, `@tiptap/react`, `@tiptap/starter-kit`;
   - the `@tiptap/extension-*` packages the entry imports;
   - `tiptap-markdown`, `markdown-it`, `markdown-it-task-lists`, `lowlight`, `mermaid`, `dompurify`;
@@ -368,7 +412,7 @@ applyTypography({
 
 ### Themes
 
-The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) is shared, so a theme looks the same in every app. Each app still decides where its choice is saved: `themesSettingsSection({ value, onChange, themes? })` wraps `ThemePicker` as the `themes` section; build it during render with the current value.
+The 15-theme catalog (`THEMES`, `injectThemeStyles`, `applyTheme`, `findTheme`) is shared, so a theme looks the same in every app. Each app still decides where its choice is saved: `themesSettingsSection({ value, onChange, themes? })` wraps `ThemePicker` as the `themes` section; build it during render with the current value. Without `themes`, the picker lists every theme light-first, then by name (`SORTED_THEMES`). A `themes` list keeps the order it is given.
 
 Small labelled controls for an app's own sections: `SettingRange`, `SettingSelect`, `SettingToggle`.
 
@@ -398,5 +442,6 @@ npm run dev          # demo of the four app shapes on http://localhost:1460
 npm test             # Vitest
 npm run test:types   # tsc
 npm run lint         # Biome
-npm run build        # dist/: index.js, index.d.ts, voltron.css
+npm run build        # dist/: index.js, index.d.ts, voltron.css (`npm ci` builds it when missing)
+scripts/bootstrap.sh # fresh clone: npm ci, build, check every export exists
 ```

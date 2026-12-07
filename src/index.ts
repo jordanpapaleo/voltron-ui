@@ -23,12 +23,14 @@ export {
   type StatusTone,
 } from "./chrome/StatusPill";
 export { Toolbar } from "./chrome/Toolbar";
+export type { ChatData, ErrorReporter, Runtime } from "./common/types";
 export { Dock, type DockProps, type DockTabProps, type DockTool } from "./dock/Dock";
 export {
   createDock,
   type DockOptions,
   type DockStore,
   newDockId,
+  pruneUnknownTools,
   type ToolRef,
   useDock,
 } from "./dock/dock-store";
@@ -131,7 +133,14 @@ export {
   type SettingsSectionProps,
 } from "./settings/SettingsDialog";
 export { ThemePicker } from "./settings/ThemePicker";
-export { applyTheme, findTheme, injectThemeStyles, THEMES, type Theme } from "./settings/themes";
+export {
+  applyTheme,
+  findTheme,
+  injectThemeStyles,
+  SORTED_THEMES,
+  THEMES,
+  type Theme,
+} from "./settings/themes";
 export {
   applyTypography,
   DEFAULT_TYPOGRAPHY,

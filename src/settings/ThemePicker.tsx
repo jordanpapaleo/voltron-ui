@@ -1,13 +1,14 @@
 // Theme grid: a swatch card per theme, rendered in that theme's own colors.
-import { THEMES, type Theme } from "./themes";
+import { SORTED_THEMES, type Theme } from "./themes";
 
 export function ThemePicker({
   value,
   onChange,
-  themes = THEMES,
+  themes = SORTED_THEMES,
 }: {
   value: string;
   onChange: (id: string) => void;
+  /** Shown in this order; default every theme, light first, then by name. */
   themes?: Theme[];
 }) {
   return (

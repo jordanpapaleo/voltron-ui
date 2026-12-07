@@ -7,13 +7,15 @@ import {
   type ReactElement,
   type ReactNode,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { IconButton } from "../chrome/IconButton";
 import { type PaneControlSet, type PaneControls, resolveControls } from "../panes/context";
 import { CloseIcon, CollapseIcon, ExpandIcon, SplitDownIcon, SplitRightIcon } from "../panes/icons";
-import { computeRects, type Rect } from "../panes/model";
+import { computeRects, type Rect, resizeSplit } from "../panes/model";
 import { PaneDivider } from "../panes/PaneDivider";
 import { usePaneDrag } from "../panes/use-pane-drag";
 import type { ToolDefinition } from "../tools/tool";
@@ -120,6 +122,13 @@ export function Dock({
   const state = useDock(dock);
   const ref = useRef<HTMLDivElement>(null);
   const workspace = useCallback(() => ref.current, []);
+  // A panel this change hid can't keep focus: WebKit doesn't focus a clicked
+  // tab button, so keys would still reach the hidden tool (e.g. ⌃C a chat).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: after each dock change
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest("[hidden]")) active.blur();
+  }, [state]);
   const toolById = new Map<string, DockTool>(tools.map((t) => [t.id, t]));
   // Locked windows: the store enforces them; a tool's own flag only hides more.
   const isLockedTool = (toolId: string) =>
@@ -130,20 +139,51 @@ export function Dock({
   const isPinnedTool = (toolId: string) =>
     dock.isPinned(toolId) || toolById.get(toolId)?.pinned === true;
   const isPinnedTab = (tab: DockTab) => isPinnedTool(tab.tool);
+  // A divider drag in progress: drawn from this, committed to the store once
+  // on release (so no store write, storage write or tool render per move).
+  const [preview, setPreview] = useState<{
+    splitId: string;
+    index: number;
+    delta: number;
+  } | null>(null);
   // Locked windows at the top and bottom of the stack size to their content;
   // the other windows share the rest of the height by ratio.
-  const edges = contentSizedEdges(state, isLockedTool);
-  const hasEdges = edges.top.length + edges.bottom.length > 0;
+  const savedEdges = contentSizedEdges(state, isLockedTool);
+  const hasEdges = savedEdges.top.length + savedEdges.bottom.length > 0;
+  // `rest` drops the top edge from the outer column: map its separators back.
+  const realIndex = (splitId: string, index: number) =>
+    hasEdges && splitId === state.layout.root.id ? index + savedEdges.top.length : index;
+  // A divider moves in `rest`'s fractions. In the outer column with locked
+  // edges, `rest` renormalized the retained windows' sizes, so convert back.
+  const realDelta = (splitId: string, delta: number) => {
+    const { root } = state.layout;
+    if (!hasEdges || root.type !== "split" || splitId !== root.id) return delta;
+    const retained = root.sizes
+      .slice(savedEdges.top.length, root.sizes.length - savedEdges.bottom.length)
+      .reduce((a, b) => a + b, 0);
+    return delta * retained;
+  };
+  const shownState = preview
+    ? {
+        ...state,
+        layout: resizeSplit(
+          state.layout,
+          preview.splitId,
+          realIndex(preview.splitId, preview.index),
+          realDelta(preview.splitId, preview.delta),
+        ),
+      }
+    : state;
+  const edges = preview ? contentSizedEdges(shownState, isLockedTool) : savedEdges;
   const { rest } = edges;
   const { panes: groupRects, dividers } = useMemo(
     () => (rest ? computeRects(rest) : { panes: [], dividers: [] }),
     [rest],
   );
-  // `rest` drops the top edge from the outer column: map its separators back.
-  const realIndex = (splitId: string, index: number) =>
-    hasEdges && splitId === state.layout.root.id ? index + edges.top.length : index;
   const resizeGroups = (splitId: string, index: number, delta: number) =>
-    dock.resizeGroups(splitId, realIndex(splitId, index), delta);
+    dock.resizeGroups(splitId, realIndex(splitId, index), realDelta(splitId, delta));
+  const previewGroups = (splitId: string, index: number, delta: number | null) =>
+    setPreview(delta === null ? null : { splitId, index, delta });
   // Separators bordering a locked window are not drawn (and the store refuses them).
   const shownDividers = dividers.filter(
     (d) => !separatorTouchesLocked(state, d.splitId, realIndex(d.splitId, d.index), isLockedTool),
@@ -172,17 +212,27 @@ export function Dock({
     else dock.splitTab(tabId, drop.edge, drop.groupId);
   });
 
-  // Every tab's strip entry and content, rendered once (by its tool, or the Dock's children).
-  const views = new Map<string, DockTabProps>();
-  for (const group of Object.values(state.groups)) {
-    for (const tab of group.tabs) {
-      const tool = toolById.get(tab.tool);
-      const element = tool?.render
-        ? tool.render(tab, { setData: (data) => dock.setTabData(tab.id, data), dock })
-        : (children?.(tab) ?? null);
-      views.set(tab.id, readTab(element));
+  // Every tab's strip entry and content, rendered once (by its tool, or the
+  // Dock's children). Memoized on the dock state, so a divider preview (which
+  // only re-renders the Dock) does not re-render any tool.
+  const views = useMemo(() => {
+    const byId = new Map<string, DockTool>(tools.map((t) => [t.id, t]));
+    const map = new Map<string, DockTabProps>();
+    for (const group of Object.values(state.groups)) {
+      for (const tab of group.tabs) {
+        const tool = byId.get(tab.tool);
+        const element = tool?.render
+          ? tool.render(tab, {
+              setData: (data) => dock.setTabData(tab.id, data),
+              dock,
+              restored: dock.wasRestored(tab.id),
+            })
+          : (children?.(tab) ?? null);
+        map.set(tab.id, readTab(element));
+      }
     }
-  }
+    return map;
+  }, [state, tools, children, dock]);
   // Closing tabs asks their tools first (e.g. unsaved edits), then tells them
   // (e.g. a terminal ends its session). Questions come one at a time (a tool
   // with confirmCloseTabs is asked once for all its tabs) and the first "no"
@@ -323,6 +373,7 @@ export function Dock({
             divider={divider}
             workspace={workspace}
             onResize={resizeGroups}
+            onPreview={previewGroups}
           />
         ))}
     </>

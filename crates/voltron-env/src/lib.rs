@@ -70,17 +70,24 @@ pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<(bool, V
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
-                let _ = Command::new("/bin/kill")
-                    .args(["-KILL".to_string(), format!("-{pgid}")])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+                signal_group(pgid, "KILL");
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
             }
         }
     }
+}
+
+/// Sends `signal` ("TERM", "KILL", …) to every process in group `pgid` (a
+/// child spawned with `process_group(0)` leads the group named by its pid).
+/// Best effort: a group that is already gone is not an error.
+pub fn signal_group(pgid: u32, signal: &str) {
+    let _ = Command::new("/bin/kill")
+        .args([format!("-{signal}"), format!("-{pgid}")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// Runs a command and returns its stdout, or `None` if it fails or takes
@@ -165,6 +172,42 @@ mod tests {
             .unwrap()
             .success();
         assert!(!alive, "background child {pid} survived the timeout");
+    }
+
+    #[test]
+    fn signal_group_kills_a_process_group() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("bg.pid");
+        let script = format!("sleep 30 & echo $! > {}; sleep 30", pidfile.display());
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let bg = loop {
+            let pid = std::fs::read_to_string(&pidfile).unwrap_or_default();
+            if !pid.trim().is_empty() {
+                break pid.trim().to_string();
+            }
+            assert!(Instant::now() < deadline, "no background child");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        signal_group(child.id(), "KILL");
+        let status = child.wait().unwrap();
+        assert!(!status.success(), "the leader wasn't signalled");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Command::new("kill")
+            .args(["-0", &bg])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(Instant::now() < deadline, "group member {bg} survived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

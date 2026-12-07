@@ -1,9 +1,9 @@
 // The center workspace: draws the layout tree with one frame per pane.
 // Panes render flat, keyed by id, and are absolutely positioned, so moving or
 // splitting never remounts their content.
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { PaneContext, type PaneContextValue, type PaneControls, resolveControls } from "./context";
-import { computeRects, type Direction, type Rect } from "./model";
+import { computeRects, type Direction, type Rect, resizeSplit } from "./model";
 import { PaneDivider } from "./PaneDivider";
 import type { PaneLayout } from "./pane-layout";
 import { usePaneLayout } from "./pane-layout";
@@ -30,7 +30,14 @@ export function PaneWorkspace({
   controls,
   className = "",
 }: PaneWorkspaceProps) {
-  const state = usePaneLayout(layout);
+  const saved = usePaneLayout(layout);
+  // A divider drag in progress: drawn from this, committed once on release.
+  const [preview, setPreview] = useState<{
+    splitId: string;
+    index: number;
+    delta: number;
+  } | null>(null);
+  const state = preview ? resizeSplit(saved, preview.splitId, preview.index, preview.delta) : saved;
   const ref = useRef<HTMLDivElement>(null);
   const { panes, dividers } = useMemo(() => computeRects(state.root), [state.root]);
   const several = panes.length > 1;
@@ -86,6 +93,9 @@ export function PaneWorkspace({
             divider={divider}
             workspace={workspace}
             onResize={layout.resize}
+            onPreview={(splitId, index, delta) =>
+              setPreview(delta === null ? null : { splitId, index, delta })
+            }
           />
         ))}
     </div>

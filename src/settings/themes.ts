@@ -438,6 +438,15 @@ export const THEMES: Theme[] = [
   },
 ];
 
+/** The themes in the pickers' default order: light themes first, then by name. */
+export const SORTED_THEMES: Theme[] = [...THEMES].sort((a, b) =>
+  a.colorScheme !== b.colorScheme
+    ? a.colorScheme === "light"
+      ? -1
+      : 1
+    : a.name.localeCompare(b.name),
+);
+
 const STYLE_ID = "voltron-themes";
 
 /** Writes one `[data-theme=…]` block per theme. Safe to call more than once. */

@@ -100,7 +100,7 @@ impl<R: Runtime> Sink for TauriSink<R> {
 }
 
 /// Opens `chats.sqlite` in `data_dir`, ends turns left open by a quit or
-/// crash, and builds the supervisor (the user's `~/.agents` config, Keychain
+/// crash, pins older added folders to their real folders (once), and builds the supervisor (the user's `~/.agents` config, Keychain
 /// keys, the idle reaper, and, with `mcp_exe`, the folder-access tool).
 pub fn open_state(
     data_dir: &Path,
@@ -112,6 +112,7 @@ pub fn open_state(
     let store =
         Arc::new(ChatStore::open(&data_dir.join("chats.sqlite")).map_err(|e| e.to_string())?);
     store.reset_running_chats().map_err(|e| e.to_string())?;
+    store.pin_added_folders_once().map_err(|e| e.to_string())?;
     let secrets: Arc<dyn secrets::Secrets> = Arc::new(secrets::KeychainSecrets);
     let mut supervisor = Supervisor::new(store.clone(), sink, hooks)
         .with_secrets(secrets.clone())

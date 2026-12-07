@@ -40,7 +40,7 @@ import {
   useState,
 } from "react";
 import { BlockCommands } from "./BlockCommands";
-import { richCodeBlock } from "./CodeBlockView";
+import { EDITABLE_CHANGED, richCodeBlock } from "./CodeBlockView";
 import {
   docPositionToTextOffset,
   markdownIndexToTextOffset,
@@ -181,6 +181,8 @@ interface Surface {
   getScrollFraction: () => number | null;
   setScrollFraction: (fraction: number | null) => void;
   replaceContent: (markdown: string) => void;
+  /** Source only: call `listener` after each text change (typing, load, replace). */
+  subscribeText?: (listener: () => void) => () => void;
 }
 
 /** The caret and reading position handed from the outgoing surface to the incoming one. */
@@ -362,6 +364,7 @@ export function MarkdownEditor({
         ? {
             textarea: sourceTextarea,
             replaceContent: (text) => surface.current?.replaceContent(text),
+            subscribe: (listener) => surface.current?.subscribeText?.(listener) ?? (() => {}),
           }
         : null,
     [sourceTextarea],
@@ -637,7 +640,14 @@ function RichSurface({
   useLayoutEffect(() => () => void shared.resolve(), [shared]);
 
   useEffect(() => {
-    if (editor && !editor.isDestroyed) editor.setEditable(!readOnly, false);
+    if (!editor || editor.isDestroyed || editor.isEditable === !readOnly) return;
+    // No `update` (that would read as an edit), but node views that hide
+    // controls while read-only (CodeBlockView) listen for a transaction: send
+    // a document-neutral one so they re-check.
+    editor.setEditable(!readOnly, false);
+    editor.view.dispatch(
+      editor.state.tr.setMeta(EDITABLE_CHANGED, true).setMeta("addToHistory", false),
+    );
   }, [editor, readOnly]);
 
   useEffect(() => {
@@ -761,6 +771,12 @@ function SourceSurface({
   const baseline = useRef({ lf: text, raw: initialText });
   // Caret to reapply once a reload has repainted the box (a new value drops it to the end).
   const pendingCaret = useRef<number | null>(null);
+  // Find/Replace listens here so its matches follow every text change.
+  const textListeners = useRef(new Set<() => void>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is the trigger — listeners run once the box holds the new text
+  useEffect(() => {
+    for (const listener of textListeners.current) listener();
+  }, [text]);
 
   const report = useCallback(
     (next: string) => {
@@ -854,6 +870,12 @@ function SourceSurface({
       },
       replaceContent: (next) => {
         if (!shared.readOnly.current) report(toLf(next));
+      },
+      subscribeText: (listener) => {
+        textListeners.current.add(listener);
+        return () => {
+          textListeners.current.delete(listener);
+        };
       },
     };
     surfaceRef.current = surface;

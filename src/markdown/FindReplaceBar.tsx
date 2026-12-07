@@ -3,13 +3,19 @@
 // mode. Rendered by MarkdownEditor when its `find` prop is open.
 import type { Editor } from "@tiptap/core";
 import { useEffect, useRef, useState } from "react";
-import { findReplacePluginKey } from "./findReplaceExtension";
+import { findReplacePluginKey, nearestMatchIndex } from "./findReplaceExtension";
 import { AngleDownIcon, AngleRightIcon, AngleUpIcon, TimesIcon } from "./icons";
 
 /** Source mode's side of find/replace: its textarea and a way to replace its text. */
 export interface SourceFindTarget {
   textarea: HTMLTextAreaElement | null;
   replaceContent: (newContent: string) => void;
+  /**
+   * Call `listener` after the text changes for any reason: typing, a load, a
+   * replacement. Returns an unsubscribe function. Without it the bar falls
+   * back to the textarea's `input` event, which misses programmatic loads.
+   */
+  subscribe?: (listener: () => void) => () => void;
 }
 
 interface FindReplaceBarProps {
@@ -49,6 +55,23 @@ export function findTextMatches(
   return results;
 }
 
+/**
+ * Where `offset` in `before` sits in `after`: unchanged when the edit is past
+ * it, shifted by the length change when the edit is before it.
+ */
+function shiftedOffset(before: string, after: string, offset: number): number {
+  let prefix = 0;
+  const max = Math.min(before.length, after.length);
+  while (prefix < max && before[prefix] === after[prefix]) prefix++;
+  return prefix >= offset ? offset : offset + (after.length - before.length);
+}
+
+/** Keep an active index inside a list of `count` matches: -1 when empty. */
+function clampIndex(index: number, count: number): number {
+  if (count === 0) return -1;
+  return Math.min(Math.max(index, 0), count - 1);
+}
+
 export function FindReplaceBar({
   mode,
   editor,
@@ -65,6 +88,13 @@ export function FindReplaceBar({
 
   const [markdownMatches, setMarkdownMatches] = useState<Array<{ start: number; end: number }>>([]);
   const [markdownMatchIdx, setMarkdownMatchIdx] = useState(-1);
+  /** The active source match's start and the text it was found in. */
+  const activeRef = useRef<{ start: number; text: string } | null>(null);
+  useEffect(() => {
+    const m = markdownMatchIdx >= 0 ? markdownMatches[markdownMatchIdx] : undefined;
+    const box = textareaHandle?.textarea;
+    activeRef.current = m && box ? { start: m.start, text: box.value } : null;
+  }, [markdownMatches, markdownMatchIdx, textareaHandle]);
   const [editorMatchState, setEditorMatchState] = useState({ matchCount: 0, currentMatch: 0 });
 
   const findInputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +137,32 @@ export function FindReplaceBar({
     };
   }, [mode, editor]);
 
+  // Markdown mode: matches follow the text. Any change (typing, a load, a
+  // replacement) re-runs the search and clamps the active index; the
+  // selection is left alone so typing never loses the caret.
+  useEffect(() => {
+    if (mode !== "source" || !textareaHandle?.textarea) return;
+    const box = textareaHandle.textarea;
+    const refresh = () => {
+      const matches = findTextMatches(box.value, findTerm, caseSensitive, wholeWord);
+      // Stay on the same occurrence: the live match nearest the old active
+      // one's start (an edit before it shifts it, and may add matches).
+      const active = activeRef.current;
+      setMarkdownMatches(matches);
+      setMarkdownMatchIdx((idx) =>
+        active
+          ? nearestMatchIndex(
+              matches.map((m) => ({ from: m.start })),
+              shiftedOffset(active.text, box.value, active.start),
+            )
+          : clampIndex(idx, matches.length),
+      );
+    };
+    if (textareaHandle.subscribe) return textareaHandle.subscribe(refresh);
+    box.addEventListener("input", refresh);
+    return () => box.removeEventListener("input", refresh);
+  }, [findTerm, caseSensitive, wholeWord, mode, textareaHandle]);
+
   // Markdown mode: recompute matches on query / option change
   useEffect(() => {
     if (mode !== "source" || !textareaHandle?.textarea) return;
@@ -126,6 +182,12 @@ export function FindReplaceBar({
       : markdownMatchIdx >= 0
         ? markdownMatchIdx + 1
         : 0;
+
+  /** Matches in the textarea's text right now, never cached offsets. */
+  const liveSourceMatches = () =>
+    textareaHandle?.textarea
+      ? findTextMatches(textareaHandle.textarea.value, findTerm, caseSensitive, wholeWord)
+      : [];
 
   const handleFindNext = () => {
     if (mode === "rendered") {
@@ -163,8 +225,15 @@ export function FindReplaceBar({
       editor?.commands.replaceCurrent(replaceTerm);
     } else {
       if (markdownMatchIdx < 0 || !textareaHandle?.textarea) return;
-      const m = markdownMatches[markdownMatchIdx];
+      // Re-read the text: the target is the active match in it now.
       const text = textareaHandle.textarea.value;
+      const live = liveSourceMatches();
+      const m = live[clampIndex(markdownMatchIdx, live.length)];
+      if (!m) {
+        setMarkdownMatches(live);
+        setMarkdownMatchIdx(-1);
+        return;
+      }
       const newContent = text.slice(0, m.start) + replaceTerm + text.slice(m.end);
       textareaHandle.replaceContent(newContent);
       const newMatches = findTextMatches(newContent, findTerm, caseSensitive, wholeWord);
@@ -178,10 +247,12 @@ export function FindReplaceBar({
     if (mode === "rendered") {
       editor?.commands.replaceAllMatches(replaceTerm);
     } else {
-      if (!textareaHandle?.textarea || markdownMatches.length === 0) return;
+      if (!textareaHandle?.textarea) return;
       const text = textareaHandle.textarea.value;
+      const live = liveSourceMatches();
+      if (live.length === 0) return;
       let newContent = text;
-      [...markdownMatches].reverse().forEach((m) => {
+      [...live].reverse().forEach((m) => {
         newContent = newContent.slice(0, m.start) + replaceTerm + newContent.slice(m.end);
       });
       textareaHandle.replaceContent(newContent);

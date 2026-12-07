@@ -12,6 +12,16 @@ pub struct StoredEvent {
     pub event: ChatEvent,
 }
 
+/// Turns a replay of `events` leaves open: each user message starts one, and
+/// each finish (or a queued message joining the running turn) closes one.
+pub fn unfinished_turns(events: &[StoredEvent]) -> usize {
+    events.iter().fold(0usize, |open, e| match e.event {
+        ChatEvent::UserMessage { .. } => open + 1,
+        ChatEvent::TurnFinished { .. } | ChatEvent::MessageSteered => open.saturating_sub(1),
+        _ => open,
+    })
+}
+
 impl ChatStore {
     /// Appends events to a chat's log (deltas are skipped). Returns the last seq.
     pub fn append_events(&self, chat_id: &str, events: &[ChatEvent]) -> Result<u64> {

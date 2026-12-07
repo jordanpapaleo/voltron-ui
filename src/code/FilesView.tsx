@@ -15,8 +15,14 @@ import type {
 import type { EditorFile } from "./FileEditor";
 import { AngleRightIcon, FileAltIcon } from "./icons";
 import { PathMenu, type PathMenuAt } from "./path-menu";
-import { LETTER, logError, NO_PATHS, parentOf } from "./shared";
-import { useScopedLoad } from "./use-scoped-load";
+import {
+  LETTER,
+  logError,
+  NO_PATHS,
+  parentOf,
+  type SharedChanges,
+  useFolderChanges,
+} from "./shared";
 
 export interface FilesViewProps {
   backend: CodeBackend;
@@ -25,6 +31,8 @@ export interface FilesViewProps {
   touchedPaths?: ReadonlySet<string>;
   /** Changing it re-lists open folders and reloads the change markers. */
   refreshKey?: unknown;
+  /** The host's change list (for the markers); the view then loads none itself. */
+  changes?: SharedChanges;
   onError?: ErrorReporter;
   /**
    * A file was clicked: open it (`pin` false: one click, a preview) or keep it
@@ -172,10 +180,9 @@ export function FilesView({
   refreshKey,
   onError = logError,
   onOpenFile,
+  changes: sharedChanges,
 }: FilesViewProps) {
-  const changes = useScopedLoad(scope.id, "changes", () => backend.gitChanges(scope.id), {
-    refreshKey,
-  }).data;
+  const changes = useFolderChanges(backend, scope.id, refreshKey, sharedChanges).data;
   const [selected, setSelected] = useState<Selected | null>(null);
   const [menu, setMenu] = useState<PathMenuAt | null>(null);
   const statusByFolder = useMemo(

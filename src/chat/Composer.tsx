@@ -53,7 +53,11 @@ export function Composer({
   /** A rejected image or a failed save. */
   onError?: (message: string, error?: unknown) => void;
   contextPercent: number | null;
-  onSend: (text: string, attachments: Attachment[], options: SendOptions) => void;
+  /**
+   * Sends the message. The box clears at once; if the promise rejects, the
+   * text and images come back (the text only into an empty box).
+   */
+  onSend: (text: string, attachments: Attachment[], options: SendOptions) => Promise<void> | void;
   /** What the `/` menu offers. */
   slashItems?: SlashItem[];
   /** The chat's agent: Claude Code or Codex (OpenAI). */
@@ -102,6 +106,7 @@ export function Composer({
   const [slashClosed, setSlashClosed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   // `/name` being typed at the very start, before any space.
+  // Matches "/re" and "/"; not "hi /re" (not at the start) or "/re x" (a space ended the name).
   const slashQuery = /^\/(\S*)$/.exec(text)?.[1];
   const slashMatches =
     slashQuery === undefined || slashClosed
@@ -115,11 +120,22 @@ export function Composer({
     box.current?.focus();
   }
 
+  // Images (saved and still saving) belong to a draft generation; sending
+  // starts the next one. A save that finishes after its draft was sent goes
+  // with that message, never into the new draft.
   const count = useRef(0);
   const sending = useRef(false);
-  count.current = images.length;
+  const generation = useRef(0);
+  const saves = useRef(new Set<Promise<Attachment | null>>());
+  const [saving, setSaving] = useState(0);
+  // Each message goes out after the one before (one may wait on its images).
+  const lastSubmit = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  const current = useRef({ text, images, saving });
+  current.current = { text, images, saving };
+  count.current = images.length + saving;
 
-  async function addFiles(files: File[]) {
+  function addFiles(files: File[]) {
     for (const file of files) {
       if (!IMAGE_TYPES.includes(file.type)) {
         onError("Images must be PNG, JPEG, GIF or WebP.");
@@ -134,28 +150,95 @@ export function Composer({
         return;
       }
       count.current += 1;
-      try {
-        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-        const saved = await backend.attachmentSave({ name: IMAGE_NAMES[file.type], bytes, chatId });
-        setImages((cur) => [...cur, saved]);
-      } catch (e) {
-        count.current -= 1;
-        onError("Couldn't attach the image", e);
-      }
+      const draft = generation.current;
+      const live = () => draft === generation.current;
+      setSaving((n) => n + 1);
+      // Resolves to the image when its draft was sent while it saved (the send
+      // takes it), else null (it joined the draft here).
+      const save: Promise<Attachment | null> = Promise.resolve().then(async () => {
+        try {
+          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+          const saved = await backend.attachmentSave({
+            name: IMAGE_NAMES[file.type],
+            bytes,
+            chatId,
+          });
+          if (!live()) return saved;
+          // A restored draft may have filled the slots meanwhile.
+          if (current.current.images.length >= MAX_IMAGES) {
+            onError(`Attach at most ${MAX_IMAGES} images per message.`);
+          } else {
+            setImages((cur) => (cur.length >= MAX_IMAGES ? cur : [...cur, saved]));
+          }
+        } catch (e) {
+          onError("Couldn't attach the image", e);
+        } finally {
+          if (live()) setSaving((n) => n - 1);
+          saves.current.delete(save);
+        }
+        return null;
+      });
+      saves.current.add(save);
     }
   }
 
-  const canSend = text.trim().length > 0 || images.length > 0;
+  const canSend = text.trim().length > 0 || images.length > 0 || saving > 0;
 
   function send() {
     if (!canSend || sending.current) return;
     sending.current = true;
-    onSend(text.trim(), images, toSendOptions(choice, mode));
-    setText("");
-    setImages([]);
-    count.current = 0;
     queueMicrotask(() => {
       sending.current = false;
+    });
+    const draft = { text: text.trim(), images };
+    const options = toSendOptions(choice, mode);
+    const pending = [...saves.current];
+    generation.current += 1;
+    saves.current = new Set();
+    setText("");
+    setImages([]);
+    setSaving(0);
+    count.current = 0;
+    if (pending.length === 0 && waiting.current === 0) {
+      submit(draft.text, draft.images, options);
+      return;
+    }
+    // Send waits for this draft's images still saving, and goes out after
+    // any earlier send that is still waiting.
+    waiting.current += 1;
+    lastSubmit.current = Promise.all([Promise.all(pending), lastSubmit.current])
+      .then(([late]) => {
+        const attachments = [...draft.images, ...late.filter((a): a is Attachment => a !== null)];
+        if (draft.text || attachments.length > 0) submit(draft.text, attachments, options);
+      })
+      .finally(() => {
+        waiting.current -= 1;
+      });
+  }
+
+  function submit(text: string, attachments: Attachment[], options: SendOptions) {
+    let sent: Promise<void> | void;
+    try {
+      sent = onSend(text, attachments, options);
+    } catch {
+      sent = Promise.reject();
+    }
+    Promise.resolve(sent).catch(() => {
+      // The sender reported the failure; bring the draft back. Typed text
+      // since then wins over the old text.
+      if (!current.current.text.trim()) setText(text);
+      // The images attached since come first; restored ones fill the slots
+      // left (counting saves in flight), newest kept.
+      const now = current.current;
+      const room = Math.max(0, MAX_IMAGES - now.images.length - now.saving);
+      const back = attachments.filter((a) => !now.images.includes(a));
+      const restored = back.slice(Math.max(0, back.length - room));
+      if (restored.length < back.length) {
+        onError(
+          `Attach at most ${MAX_IMAGES} images per message: ${back.length - restored.length} of the unsent images weren't put back.`,
+        );
+      }
+      setImages((cur) => [...cur, ...restored.filter((a) => !cur.includes(a))]);
     });
   }
 

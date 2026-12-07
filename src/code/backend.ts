@@ -21,7 +21,7 @@ export interface CodeScope {
   folders: CodeFolder[];
 }
 
-export type ErrorReporter = (message: string, error?: unknown) => void;
+export type { ErrorReporter } from "../common/types";
 
 export interface Entry {
   name: string;

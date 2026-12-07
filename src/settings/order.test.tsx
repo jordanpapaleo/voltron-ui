@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { COMMON_SETTINGS_ORDER, orderSettingsSections, themesSettingsSection } from "./order";
+import { SORTED_THEMES, THEMES } from "./themes";
 
 const s = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 
@@ -62,5 +63,38 @@ describe("themesSettingsSection", () => {
     expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("radio", { name: "Light" }));
     expect(onChange).toHaveBeenCalledWith("light");
+  });
+});
+
+describe("theme order", () => {
+  it("themes section sorts light-first by name when no themes are given", () => {
+    const section = themesSettingsSection({ value: "dark", onChange: () => {} });
+    render(<div>{section.render()}</div>);
+    const names = screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label"));
+    const expected = [...THEMES]
+      .sort((a, b) =>
+        a.colorScheme !== b.colorScheme
+          ? a.colorScheme === "light"
+            ? -1
+            : 1
+          : a.name.localeCompare(b.name),
+      )
+      .map((t) => t.name);
+    expect(names).toEqual(expected);
+    expect(SORTED_THEMES.map((t) => t.name)).toEqual(expected);
+  });
+
+  it("an explicit theme list keeps its own order", () => {
+    const themes = [
+      THEMES.find((t) => t.id === "dark"),
+      THEMES.find((t) => t.id === "light"),
+    ].filter((t) => t !== undefined);
+    render(
+      <div>{themesSettingsSection({ value: "dark", onChange: () => {}, themes }).render()}</div>,
+    );
+    expect(screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Dark",
+      "Light",
+    ]);
   });
 });

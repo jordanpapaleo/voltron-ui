@@ -196,7 +196,8 @@ fn without_an_mcp_command_no_access_tool_is_offered() {
 #[test]
 fn an_outside_folder_reaches_the_sink_and_allowing_adds_it_and_respawns() {
     let env = idle_env();
-    let outside = folder(&env, "outside");
+    // The real folder (temp folders sit behind /var -> /private/var on macOS).
+    let outside = folder(&env, "outside").canonicalize().unwrap();
     let rx = ask(&env.sup, &env.chat.id, &outside);
     let (chat_id, req) = env.sink.wait_access(1);
     assert_eq!(chat_id, env.chat.id);
@@ -241,7 +242,8 @@ fn allowing_mid_turn_keeps_the_turn_and_applies_on_the_next_spawn() {
     let env = Env::new("hang", "simple_read.jsonl");
     env.send("long");
     env.wait_step();
-    let outside = folder(&env, "outside");
+    // The real folder (temp folders sit behind /var -> /private/var on macOS).
+    let outside = folder(&env, "outside").canonicalize().unwrap();
     let rx = ask(&env.sup, &env.chat.id, &outside);
     let (_, req) = env.sink.wait_access(1);
     env.sup.respond_access(&env.chat.id, &req.id, true).unwrap();
@@ -705,4 +707,107 @@ fn an_access_request_does_not_touch_the_chats_events() {
         .events()
         .iter()
         .any(|e| matches!(e.event, ChatEvent::RuntimeError { .. })));
+}
+
+// ---- Symlinks: the card and the grant are the real folder (V-ISSUE-2) ----
+
+#[test]
+fn symlink_to_home_is_presented_and_granted_as_home() {
+    // An agent that can write in its folder links a harmless-looking name to
+    // a much larger folder (here a stand-in for the home folder) and asks for
+    // it. The card shows, and Allow grants, the real folder.
+    let env = idle_env();
+    let home = folder(&env, "home").canonicalize().unwrap();
+    let link = env.ws.join("cache");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let rx = ask(&env.sup, &env.chat.id, &link);
+    let (_, req) = env.sink.wait_access(1);
+    assert_eq!(req.path, home);
+    assert_eq!(req.requested, link);
+    assert!(req.exists);
+
+    env.sup.respond_access(&env.chat.id, &req.id, true).unwrap();
+    let reply = answer(&rx);
+    assert!(reply.allowed);
+    assert!(
+        reply.message.contains(&home.display().to_string()),
+        "{}",
+        reply.message
+    );
+    assert_eq!(
+        env.store.get_chat(&env.chat.id).unwrap().folders,
+        vec![home.clone()]
+    );
+    env.send("now read it");
+    env.sink.wait_for("second turn", |e| turns(e) == 2);
+    let second = env.file("args.log").lines().nth(1).unwrap().to_string();
+    assert!(
+        second.contains(&format!("--add-dir {}", home.display())),
+        "{second}"
+    );
+    assert!(!second.contains(&link.display().to_string()), "{second}");
+}
+
+#[test]
+fn target_changed_between_request_and_approval_is_refused() {
+    let env = idle_env();
+    let first = folder(&env, "first").canonicalize().unwrap();
+    let second = folder(&env, "second").canonicalize().unwrap();
+    let link = env.ws.join("cache");
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    let rx = ask(&env.sup, &env.chat.id, &link);
+    let (_, req) = env.sink.wait_access(1);
+    assert_eq!(req.path, first);
+
+    // The link now points elsewhere: Allow on the old card grants nothing.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    let err = env
+        .sup
+        .respond_access(&env.chat.id, &req.id, true)
+        .unwrap_err();
+    assert!(err.contains("changed"), "{err}");
+    assert!(env.store.get_chat(&env.chat.id).unwrap().folders.is_empty());
+    no_answer_yet(&rx);
+    // The old card goes; a new one asks about the real target.
+    assert!(env
+        .sink
+        .resolved
+        .lock()
+        .unwrap()
+        .contains(&(env.chat.id.clone(), req.id.clone())));
+    let (_, again) = env.sink.wait_access(2);
+    assert_ne!(again.id, req.id);
+    assert_eq!(again.path, second);
+    assert_eq!(again.requested, link);
+    // The new card says what changed.
+    assert_eq!(again.changed_from.as_deref(), Some(first.as_path()));
+    assert_eq!(req.changed_from, None);
+    assert_eq!(env.sup.pending_access(&env.chat.id), vec![again.clone()]);
+
+    env.sup
+        .respond_access(&env.chat.id, &again.id, true)
+        .unwrap();
+    assert!(answer(&rx).allowed);
+    assert_eq!(
+        env.store.get_chat(&env.chat.id).unwrap().folders,
+        vec![second]
+    );
+}
+
+#[test]
+fn a_file_through_a_symlink_asks_for_its_real_folder() {
+    let env = idle_env();
+    let real = folder(&env, "real").canonicalize().unwrap();
+    std::fs::write(real.join("notes.md"), "x").unwrap();
+    let link = env.ws.join("docs");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let rx = ask(&env.sup, &env.chat.id, &link.join("notes.md"));
+    let (_, req) = env.sink.wait_access(1);
+    assert_eq!(req.path, real);
+    assert_eq!(req.requested, link);
+    env.sup
+        .respond_access(&env.chat.id, &req.id, false)
+        .unwrap();
+    answer(&rx);
 }

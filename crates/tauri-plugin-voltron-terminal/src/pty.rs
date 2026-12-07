@@ -35,9 +35,21 @@ pub struct OpenSpec {
     pub path_env: String,
 }
 
+/// A session's recent output and where it ends in the session's output
+/// stream (UTF-8 bytes emitted so far). A reattaching view writes the
+/// snapshot, then only live output from `end` on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub data: String,
+    pub end: u64,
+}
+
 /// Where terminal output and exits go (the app emits them to the window).
 pub trait TermSink: Send + Sync {
-    fn output(&self, id: &str, data: &str);
+    /// `start` is the byte offset of `data` in the session's output stream;
+    /// consecutive events are contiguous.
+    fn output(&self, id: &str, data: &str, start: u64);
     fn exit(&self, id: &str, code: Option<i32>);
 }
 
@@ -46,7 +58,14 @@ struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
-    buffer: Mutex<VecDeque<u8>>,
+    buffer: Mutex<Tail>,
+}
+
+/// The last `BUFFER_BYTES` of emitted output, and the stream offset it ends at.
+#[derive(Default)]
+struct Tail {
+    bytes: VecDeque<u8>,
+    end: u64,
 }
 
 pub struct PtyManager {
@@ -115,7 +134,7 @@ impl PtyManager {
             writer: Mutex::new(writer),
             master: Mutex::new(pair.master),
             child: Mutex::new(child),
-            buffer: Mutex::new(VecDeque::new()),
+            buffer: Mutex::new(Tail::default()),
         });
         self.sessions
             .lock()
@@ -157,11 +176,16 @@ impl PtyManager {
             .map_err(|e| e.to_string())
     }
 
-    /// The session's recent output (up to 1 MB), for replay on reattach.
-    pub fn buffer(&self, id: &str) -> Result<String, String> {
+    /// The session's recent output (up to 1 MB) and its end offset, for
+    /// replay on reattach.
+    pub fn buffer(&self, id: &str) -> Result<Snapshot, String> {
         let s = self.get(id)?;
-        let bytes: Vec<u8> = s.buffer.lock().unwrap().iter().copied().collect();
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        let tail = s.buffer.lock().unwrap();
+        let bytes: Vec<u8> = tail.bytes.iter().copied().collect();
+        Ok(Snapshot {
+            data: String::from_utf8_lossy(&bytes).into_owned(),
+            end: tail.end,
+        })
     }
 
     /// The scope's sessions, oldest first.
@@ -215,11 +239,7 @@ fn end(s: &Session) {
     let pid = s.info.lock().unwrap().pid;
     if let Some(pid) = pid {
         // The shell leads its own session; signal the whole group.
-        let _ = std::process::Command::new("/bin/kill")
-            .args(["-TERM".to_string(), format!("-{pid}")])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        voltron_env::signal_group(pid, "TERM");
     }
     let mut child = s.child.lock().unwrap();
     let _ = child.kill();
@@ -235,16 +255,6 @@ fn read_loop(id: &str, s: &Session, mut reader: Box<dyn Read + Send>, sink: &dyn
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        {
-            let mut buf = s.buffer.lock().unwrap();
-            buf.extend(&chunk[..n]);
-            let excess = buf.len().saturating_sub(BUFFER_BYTES);
-            buf.drain(..excess);
-            // Don't start the buffer in the middle of a UTF-8 character.
-            while buf.front().is_some_and(|b| (b & 0xC0) == 0x80) {
-                buf.pop_front();
-            }
-        }
         pending.extend_from_slice(&chunk[..n]);
         let valid = match std::str::from_utf8(&pending) {
             Ok(_) => pending.len(),
@@ -254,7 +264,22 @@ fn read_loop(id: &str, s: &Session, mut reader: Box<dyn Read + Send>, sink: &dyn
         if valid > 0 {
             let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
             pending.drain(..valid);
-            sink.output(id, &text);
+            // The buffer holds exactly what was emitted, so its end and the
+            // events' offsets count the same bytes.
+            let start = {
+                let mut tail = s.buffer.lock().unwrap();
+                let start = tail.end;
+                tail.bytes.extend(text.as_bytes());
+                tail.end += text.len() as u64;
+                let excess = tail.bytes.len().saturating_sub(BUFFER_BYTES);
+                tail.bytes.drain(..excess);
+                // Don't start the buffer in the middle of a UTF-8 character.
+                while tail.bytes.front().is_some_and(|b| (b & 0xC0) == 0x80) {
+                    tail.bytes.pop_front();
+                }
+                start
+            };
+            sink.output(id, &text, start);
         }
     }
     let code = s

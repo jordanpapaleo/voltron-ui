@@ -219,7 +219,10 @@ export function resizeSplit(
     if (index < 0 || index >= node.children.length - 1) return node;
     const sizes = [...node.sizes];
     const pair = sizes[index] + sizes[index + 1];
-    const first = Math.max(MIN_FRACTION, Math.min(pair - MIN_FRACTION, sizes[index] + delta));
+    // Deep splits can leave a pair smaller than two minimums; clamp to what
+    // the pair can give, so neither side goes to zero or below.
+    const min = Math.min(MIN_FRACTION, pair / 2);
+    const first = Math.max(min, Math.min(pair - min, sizes[index] + delta));
     if (first === sizes[index]) return node;
     sizes[index] = first;
     sizes[index + 1] = pair - first;

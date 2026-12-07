@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type FakeChatBackend, fakeChatBackend } from "../test/fake-chat-backend";
 import { Composer } from "./Composer";
@@ -435,4 +435,123 @@ it("a failed save reports the error and frees the slot", async () => {
     expect(onError).toHaveBeenCalledWith("Couldn't attach the image", expect.any(Error)),
   );
   expect(screen.queryByRole("button", { name: /Remove image/ })).not.toBeInTheDocument();
+});
+
+describe("a send that fails or waits", () => {
+  function deferredSaves() {
+    const waiting: ((a: {
+      path: string;
+      mediaType: string;
+      width: number;
+      height: number;
+    }) => void)[] = [];
+    backend.handle(
+      "attachmentSave",
+      () =>
+        new Promise((resolve) => {
+          waiting.push(resolve);
+        }),
+    );
+    return (path: string) =>
+      act(async () => {
+        waiting.shift()?.({ path, mediaType: "image/png", width: 4, height: 4 });
+      });
+  }
+
+  it("rejected send restores text and images", async () => {
+    const onSend = vi.fn(() => Promise.reject(new Error("offline")));
+    const { box } = setup({ onSend });
+    pasteImage(box, "image/png", 10);
+    await screen.findByRole("button", { name: "Remove image 1" });
+    await userEvent.type(box, "keep me{Enter}");
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("button", { name: "Remove image 1" })).toBeInTheDocument();
+    expect(box).toHaveValue("keep me");
+  });
+
+  it("a rejected send keeps what was typed since", async () => {
+    let reject: (e: Error) => void = () => {};
+    const onSend = vi.fn(
+      () =>
+        new Promise<void>((_, r) => {
+          reject = r;
+        }),
+    );
+    const { box } = setup({ onSend });
+    await userEvent.type(box, "first{Enter}");
+    expect(box).toHaveValue("");
+    await userEvent.type(box, "second");
+    await act(async () => reject(new Error("offline")));
+    expect(box).toHaveValue("second");
+  });
+
+  it("send while an attachment is saving includes it", async () => {
+    const finish = deferredSaves();
+    const { onSend, box } = setup();
+    pasteImage(box, "image/png", 10);
+    // Send can act while the image saves: it waits for the save.
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    await userEvent.type(box, "with picture{Enter}");
+    expect(box).toHaveValue("");
+    expect(onSend).not.toHaveBeenCalled();
+    await finish("/data/late.png");
+    expect(onSend).toHaveBeenCalledWith(
+      "with picture",
+      [expect.objectContaining({ path: "/data/late.png" })],
+      expect.anything(),
+    );
+  });
+
+  it("a send waiting on an image save isn't overtaken by the next send", async () => {
+    const finish = deferredSaves();
+    const { onSend, box } = setup();
+    pasteImage(box, "image/png", 10);
+    await userEvent.type(box, "first{Enter}");
+    await userEvent.type(box, "second{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    await finish("/data/late.png");
+    await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls.map((c) => c[0])).toEqual(["first", "second"]);
+  });
+
+  it("a restored draft keeps the newer images and drops the oldest restored ones", async () => {
+    let reject: (e: Error) => void = () => {};
+    const onSend = vi.fn(
+      () =>
+        new Promise<void>((_, r) => {
+          reject = r;
+        }),
+    );
+    const { box } = setup({ onSend });
+    for (let i = 0; i < 15; i++) pasteImage(box, "image/png", 10);
+    await screen.findByRole("button", { name: "Remove image 15" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const sent = (onSend.mock.calls[0] as unknown[])[1] as { path: string }[];
+    for (let i = 0; i < 15; i++) pasteImage(box, "image/png", 10);
+    await screen.findByRole("button", { name: "Remove image 15" });
+    const newer = Array.from(document.querySelectorAll("img")).map((img) =>
+      img.getAttribute("src"),
+    );
+    await act(async () => reject(new Error("offline")));
+    const shown = Array.from(document.querySelectorAll("img")).map((img) =>
+      img.getAttribute("src"),
+    );
+    expect(shown).toHaveLength(20);
+    // The user's 15 newer images come first; only the 5 newest restored ones fit.
+    expect(shown.slice(0, 15)).toEqual(newer);
+    expect(shown.slice(15)).toEqual(sent.slice(10).map((a) => backend.fileUrl(a.path)));
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/at most 20/));
+  });
+
+  it("stale save completion does not attach to the next draft", async () => {
+    const finish = deferredSaves();
+    const { onSend, box } = setup();
+    pasteImage(box, "image/png", 10);
+    await userEvent.type(box, "one{Enter}");
+    await userEvent.type(box, "two");
+    await finish("/data/late.png");
+    expect(screen.queryByRole("button", { name: /Remove image/ })).not.toBeInTheDocument();
+    await userEvent.type(box, "{Enter}");
+    expect(onSend).toHaveBeenLastCalledWith("two", [], expect.anything());
+  });
 });

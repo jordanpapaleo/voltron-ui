@@ -1,11 +1,12 @@
 // What Settings › Models does with connections, over a ChatBackend: test,
 // save and remove, keeping the shared model sources (every picker) current.
 // Ported from Forge's connections store.
+import type { ErrorReporter } from "../../common/types";
 import type { ChatBackend } from "../backend";
 import { modelSources } from "../model-options";
 import type { Connection, ConnectionCheck, ConnectionDraft, ConnectionView } from "../types";
 
-export type ErrorReporter = (message: string, error?: unknown) => void;
+export type { ErrorReporter };
 
 export interface ConnectionActions {
   /** Lists a draft's models; null (reported) when the engine fails. */

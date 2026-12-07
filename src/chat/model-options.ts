@@ -3,6 +3,7 @@
 // under "<name> · Claude Code" or "<name> · Codex". Ported from Forge.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { MenuOption } from "../chrome/MenuButton";
+import type { ErrorReporter } from "../common/types";
 import type { ChatBackend } from "./backend";
 import { choiceKey, type Runtime } from "./models";
 import type {
@@ -123,8 +124,6 @@ const draftOf = (c: Connection): ConnectionDraft => ({
   signIn: c.signIn,
   key: null,
 });
-
-type ErrorReporter = (message: string, error?: unknown) => void;
 
 /**
  * The Codex status and connections behind the model options, loaded once per

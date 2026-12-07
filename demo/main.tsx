@@ -305,15 +305,21 @@ function Dot() {
   return <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current opacity-60" />;
 }
 
-function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
+function Shell({
+  app,
+  onSwitch,
+  theme,
+  chooseTheme,
+}: {
+  app: App;
+  onSwitch: (app: App) => void;
+  /** Owned by Demo: the Shell remounts per app, the document's theme doesn't. */
+  theme: string;
+  chooseTheme: (theme: string) => void;
+}) {
   const layout = usePanelLayout(layouts[app]);
   const [listWidth, setListWidth] = useState(260);
   const [listPreview, setListPreview] = useState<number | null>(null);
-  const [theme, setTheme] = useState("dark");
-  const chooseTheme = (next: string) => {
-    document.documentElement.dataset.theme = next;
-    setTheme(next);
-  };
   // The Settings gear lives in the panel's footer (and the rail's): never in a closable window.
   const [settingsOpen, setSettingsOpen] = useState(false);
   return (
@@ -412,10 +418,23 @@ function Shell({ app, onSwitch }: { app: App; onSwitch: (app: App) => void }) {
   );
 }
 
-function Demo() {
+export function Demo() {
   const app = useHistory(appHistory, (s) => s.current);
   useHistoryShortcuts(appHistory);
-  return <Shell key={app} app={app} onSwitch={(next) => appHistory.push(next)} />;
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "dark");
+  const chooseTheme = (next: string) => {
+    document.documentElement.dataset.theme = next;
+    setTheme(next);
+  };
+  return (
+    <Shell
+      key={app}
+      app={app}
+      onSwitch={(next) => appHistory.push(next)}
+      theme={theme}
+      chooseTheme={chooseTheme}
+    />
+  );
 }
 
 const root = document.getElementById("root");

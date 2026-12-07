@@ -1,5 +1,7 @@
 // Files with unsaved edits in any Files editor, so an app can ask before
 // something would drop them (leaving a workspace, closing the window).
+import type { UnsavedFilter } from "./shared";
+
 export interface UnsavedFile {
   scopeId: string;
   folderId: string;
@@ -15,9 +17,14 @@ export function setUnsavedFile(key: string, file: UnsavedFile | null) {
   else files.delete(key);
 }
 
-/** Every file with unsaved edits, or a scope's (workspace's) only. */
-export function unsavedFiles(scopeId?: string): UnsavedFile[] {
-  return [...files.values()].filter((f) => scopeId === undefined || f.scopeId === scopeId);
+/** Every file with unsaved edits, or a scope's (workspace's) only, or its folders'. */
+export function unsavedFiles(scopeId?: string, filter: UnsavedFilter = {}): UnsavedFile[] {
+  const { folderIds } = filter;
+  return [...files.values()].filter(
+    (f) =>
+      (scopeId === undefined || f.scopeId === scopeId) &&
+      (folderIds === undefined || folderIds.includes(f.folderId)),
+  );
 }
 
 /** "Discard unsaved changes to …?" for one or more files. */
@@ -28,14 +35,15 @@ export function discardMessage(paths: string[]): string {
 }
 
 /**
- * True when nothing (in `scopeId`, if given) is unsaved, or the user agrees to
- * discard it; asks with the app's `confirm`.
+ * True when nothing (in `scopeId` and `filter`'s folders, if given) is
+ * unsaved, or the user agrees to discard it; asks with the app's `confirm`.
  */
 export async function confirmDiscardUnsaved(
   confirm: (message: string) => Promise<boolean>,
   scopeId?: string,
+  filter?: UnsavedFilter,
 ): Promise<boolean> {
-  const unsaved = unsavedFiles(scopeId);
+  const unsaved = unsavedFiles(scopeId, filter);
   if (unsaved.length === 0) return true;
   return confirm(discardMessage(unsaved.map((f) => f.path)));
 }

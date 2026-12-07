@@ -7,6 +7,12 @@ import { MermaidPreview } from "./MermaidPreview";
 import { closeMermaidSource, mermaidSourceOpenAt, openMermaidSource } from "./MermaidSource";
 import { isMermaidLanguage } from "./mermaid";
 
+/**
+ * Transaction meta MarkdownEditor sends after `setEditable(…, false)`, which
+ * emits nothing on its own, so node views can re-check `editor.isEditable`.
+ */
+export const EDITABLE_CHANGED = "vtEditableChanged";
+
 /** The code block the app renders: highlighted, with mermaid previews. */
 export function richCodeBlock() {
   return CodeBlockLowlight.extend({
@@ -27,12 +33,19 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
   const [draft, setDraft] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Read-only documents get no language picker (hidden, not disabled), and a
+  // picker open when the editor locks closes without writing.
+  const editable = useEditorEditable(editor);
+  useEffect(() => {
+    if (!editable) setEditing(false);
+  }, [editable]);
 
   const suggestions = draft
     ? LANGUAGES.filter((l) => l.startsWith(draft.toLowerCase())).slice(0, 8)
     : [];
 
   function startEdit() {
+    if (!editor.isEditable) return;
     setDraft(language);
     setActiveIndex(0);
     setEditing(true);
@@ -40,8 +53,10 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
   }
 
   function select(lang: string) {
-    updateAttributes({ language: lang || null });
     setEditing(false);
+    // The editor can lock while the picker is open; a locked document never changes.
+    if (!editor.isEditable) return;
+    updateAttributes({ language: lang || null });
   }
 
   function commit() {
@@ -80,7 +95,7 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
   return (
     <NodeViewWrapper className="vt-md-code-block">
       <div className="vt-md-code-lang-bar" contentEditable={false}>
-        {editing ? (
+        {editing && editable ? (
           <div className="vt-md-code-lang-editing">
             <input
               ref={inputRef}
@@ -116,7 +131,7 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
           </div>
         ) : (
           <>
-            {isMermaid && hasSource && editor.isEditable && (
+            {isMermaid && hasSource && editable && (
               <button
                 className="vt-md-code-lang-btn"
                 type="button"
@@ -129,9 +144,14 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
                 {sourceOpen ? "Hide source" : "Edit source"}
               </button>
             )}
-            <button className="vt-md-code-lang-btn" onClick={startEdit} type="button">
-              {language || <span className="vt-md-code-lang-empty">language</span>}
-            </button>
+            {editable ? (
+              <button className="vt-md-code-lang-btn" onClick={startEdit} type="button">
+                {language || <span className="vt-md-code-lang-empty">language</span>}
+              </button>
+            ) : (
+              // Read-only: the language is information, not a control.
+              language && <span className="vt-md-code-lang-label">{language}</span>
+            )}
           </>
         )}
       </div>
@@ -141,6 +161,22 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: ReactN
       {isMermaid && <MermaidPreview source={node.textContent} onActivate={openSource} />}
     </NodeViewWrapper>
   );
+}
+
+/** `editor.isEditable`, re-rendering when `setEditable` flips it. */
+function useEditorEditable(editor: ReactNodeViewProps["editor"]): boolean {
+  const [editable, setEditable] = useState(editor.isEditable);
+  useEffect(() => {
+    const check = () => setEditable(editor.isEditable);
+    check();
+    editor.on("update", check);
+    editor.on("transaction", check);
+    return () => {
+      editor.off("update", check);
+      editor.off("transaction", check);
+    };
+  }, [editor]);
+  return editable;
 }
 
 function useMermaidSourceOpen(

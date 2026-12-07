@@ -9,6 +9,14 @@
  */
 import type { Attachment, ChatEvent, StepKind, StepStatus } from "./types";
 
+type EventOf<T extends ChatEvent["type"]> = Extract<ChatEvent, { type: T }>;
+
+/** Token and cost totals of a finished turn: its `turnFinished` event's numbers. */
+export type TurnUsage = Omit<EventOf<"turnFinished">, "type" | "stopped">;
+
+/** A turn's error: its `runtimeError` event's message and retryability. */
+export type TurnError = Pick<EventOf<"runtimeError">, "message" | "retryable">;
+
 export interface Step {
   id: string;
   kind: StepKind;
@@ -28,18 +36,13 @@ export interface Turn {
   text: string;
   liveText: string;
   steps: Step[];
-  error?: { message: string; retryable: boolean };
-  usage?: {
-    /** Context size of the turn's last request. */
-    inputTokens: number;
-    contextWindow: number;
-    /** Uncached input over every request in the turn. */
-    requestInputTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-    outputTokens: number;
-    costUsd: number;
-  };
+  /** What the turn shows: its own error, then any "couldn't save chat history" notice. */
+  error?: TurnError;
+  /** The turn's own error (the last one the agent or engine reported). */
+  ownError?: TurnError;
+  /** The engine's live-only notice that history isn't being saved. */
+  historyNotice?: string;
+  usage?: TurnUsage;
   stopped?: boolean;
   /** Messages sent while it ran that the agent took into this turn. */
   steers?: { text: string; attachments: Attachment[] }[];
@@ -51,6 +54,28 @@ function newTurn(user: Turn["user"], status: Turn["status"]): Turn {
 
 function joinText(a: string, b: string) {
   return a ? `${a}\n\n${b}` : b;
+}
+
+/** Leads the engine's live-only notice that a chat event couldn't be saved
+ * (Rust `supervisor::HISTORY_NOT_SAVED`; keep in sync). */
+export const HISTORY_NOT_SAVED = "Couldn't save chat history";
+
+/**
+ * A turn's error fields after `e`. The engine's "couldn't save chat history"
+ * notice is kept apart from the turn's own error, so neither replaces the
+ * other in any order: the turn shows its own error, then the notice, and the
+ * own error decides Retry.
+ */
+function withError(t: Turn, e: TurnError): Pick<Turn, "error" | "ownError" | "historyNotice"> {
+  const notice = e.message.startsWith(HISTORY_NOT_SAVED);
+  const ownError = notice ? t.ownError : { message: e.message, retryable: e.retryable };
+  const historyNotice = notice ? e.message : t.historyNotice;
+  const message = [ownError?.message, historyNotice].filter(Boolean).join("\n\n");
+  return {
+    ownError,
+    historyNotice,
+    error: { message, retryable: ownError?.retryable ?? false },
+  };
 }
 
 export function applyEvent(turns: Turn[], e: ChatEvent, at?: string): Turn[] {
@@ -76,9 +101,7 @@ export function applyEvent(turns: Turn[], e: ChatEvent, at?: string): Turn[] {
   if (index < 0) index = turns.findIndex((t) => t.status === "pending");
   if (index < 0 && e.type === "runtimeError") {
     if (turns.length === 0) {
-      return [
-        { ...newTurn(undefined, "done"), error: { message: e.message, retryable: e.retryable } },
-      ];
+      return [{ ...newTurn(undefined, "done"), ...withError(newTurn(undefined, "done"), e) }];
     }
     index = turns.length - 1;
   }
@@ -156,7 +179,7 @@ export function applyEvent(turns: Turn[], e: ChatEvent, at?: string): Turn[] {
           : x,
       );
     case "runtimeError":
-      t.error = { message: e.message, retryable: e.retryable };
+      Object.assign(t, withError(t, e));
       break;
   }
   next[index] = t;

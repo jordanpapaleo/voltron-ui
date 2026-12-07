@@ -27,6 +27,7 @@ export {
 export { FilesView, type FilesViewProps } from "./FilesView";
 export { type LanguageId, languageFor } from "./languages";
 export { GITHUB_REFRESH_MS, PrView, type PrViewProps } from "./PrView";
+export { type SharedChanges, type UnsavedFilter, useFolderChanges } from "./shared";
 export { type TodoSendMode, TodoView, type TodoViewProps } from "./TodoView";
 export {
   type ChangesToolOptions,
@@ -40,4 +41,9 @@ export {
   type TodoToolOptions,
   todoTool,
 } from "./tools";
-export { confirmDiscardUnsaved, type UnsavedFile, unsavedFiles } from "./unsaved";
+export {
+  confirmDiscardUnsaved,
+  setUnsavedFile,
+  type UnsavedFile,
+  unsavedFiles,
+} from "./unsaved";

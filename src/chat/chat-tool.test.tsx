@@ -155,3 +155,63 @@ it("new chats start on the model chosen in Settings › Models", async () => {
     defaultModel: "claude-code|claude-sonnet-5-5|",
   });
 });
+
+describe("the agent new chats run on", () => {
+  const codexStatus = {
+    installed: true,
+    version: "1",
+    signedIn: true,
+    plan: "plus",
+    models: [
+      { id: "gpt-6.2-sol", label: "GPT-6.2-Sol", isDefault: true },
+      { id: "gpt-6.2-astra", label: "GPT-6.2-Astra", isDefault: false },
+    ],
+  };
+
+  beforeEach(() => {
+    const status = backend.agentsStatus.bind(backend);
+    backend.agentsStatus = async () => ({ ...(await status()), codex: codexStatus });
+  });
+
+  it("chat tool creates a codex chat when the saved default is an OpenAI-family model", async () => {
+    localStorage.setItem(
+      CHAT_SETTINGS_KEY,
+      JSON.stringify({ defaultModel: "codex|gpt-6.2-astra|" }),
+    );
+    const { dock } = setup({ defaultFolder: "/notes" });
+    act(() => {
+      dock.openTool({ id: "chat", multiple: true });
+    });
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    expect(creates()[0].args).toEqual({ scope: "app", runtime: "codex", primary: "/notes" });
+    expect(await screen.findByRole("button", { name: "Model: GPT-6.2-Astra" })).toBeInTheDocument();
+  });
+
+  it("the host's model defaults come before the saved one", async () => {
+    localStorage.setItem(
+      CHAT_SETTINGS_KEY,
+      JSON.stringify({ defaultModel: "claude-code|claude-haiku-5-5|" }),
+    );
+    const { dock } = setup({ view: { modelDefaults: [null, "codex|gpt-6.2-astra|"] } });
+    act(() => {
+      dock.openTool({ id: "chat", multiple: true });
+    });
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    expect(creates()[0].args).toEqual({ scope: "app", runtime: "codex" });
+    expect(await screen.findByRole("button", { name: "Model: GPT-6.2-Astra" })).toBeInTheDocument();
+  });
+
+  it("explicit runtime option wins over the saved default", async () => {
+    localStorage.setItem(
+      CHAT_SETTINGS_KEY,
+      JSON.stringify({ defaultModel: "codex|gpt-6.2-astra|" }),
+    );
+    const { dock } = setup({ runtime: "claude-code" });
+    act(() => {
+      dock.openTool({ id: "chat", multiple: true });
+    });
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    expect(creates()[0].args).toEqual({ scope: "app", runtime: "claude-code" });
+    expect(await screen.findByRole("button", { name: "Model: Default model" })).toBeInTheDocument();
+  });
+});

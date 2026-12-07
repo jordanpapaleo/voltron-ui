@@ -10,6 +10,13 @@ export { Composer, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES } from "./Composer";
 export { ContextBar } from "./ContextBar";
 export { CHAT_SETTINGS_KEY, type ChatToolOptions, chatTool } from "./chat-tool";
 export {
+  type ChatClient,
+  createChatClient,
+  createFolderLookup,
+  type FolderLookup,
+  useChatFolder,
+} from "./client";
+export {
   agentFor,
   buildModelOptions,
   CLAUDE_MODELS,

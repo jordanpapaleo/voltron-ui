@@ -1,7 +1,15 @@
 // A chat: session line and folders, turns, access requests, running bar and
 // composer. Renders only from the chat store. Ported from Forge; Forge-only
 // pieces (its panels, git, review, PR bar) come in through slots.
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ContextMenuItem } from "../chrome/ContextMenu";
 import { AccessCard } from "./AccessCard";
 import { AgentTurn } from "./AgentTurn";
@@ -100,17 +108,23 @@ export function ChatView({
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [userCount]);
 
-  useEffect(() => {
-    if (!running) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "c") {
-        e.preventDefault();
-        store.stop(chatId).catch((err) => report.current("Couldn't stop the agent", err));
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [running, chatId, store]);
+  // ⌃C stops the running agent, but only from inside this chat (a hidden Dock
+  // tab or another part of the app never sees it) and never over a copy.
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (!running || !e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== "c") return;
+    // A hidden chat (a background Dock tab) never stops, even if focus stayed in it.
+    if (e.defaultPrevented || e.currentTarget.closest("[hidden]")) return;
+    // Text selected in this chat: let the copy happen.
+    const selection = window.getSelection();
+    if (
+      selection?.toString() &&
+      selection.anchorNode &&
+      e.currentTarget.contains(selection.anchorNode)
+    )
+      return;
+    e.preventDefault();
+    store.stop(chatId).catch((err) => report.current("Couldn't stop the agent", err));
+  }
 
   function switchRuntime(runtime: string) {
     store.setRuntime(chatId, runtime).catch(fail("Couldn't switch the model family"));
@@ -119,23 +133,32 @@ export function ChatView({
   // The model to start on: the chat's last one, else the app's defaults.
   const initialChoice = resolveChoice(record, ...modelDefaults);
 
+  /** Rejects when the send fails (after reporting it), so the composer can restore the draft. */
   function doSend(text: string, attachments: Attachment[], options: SendOptions) {
     lastOptions.current = options;
     // Remember the choice now (the engine saves it too), so reopening the
     // chat offers the same model.
     store.rememberChoice(chatId, options.model, options.connection);
-    store.send(chatId, text, attachments, options).catch(fail("Couldn't send"));
+    return store.send(chatId, text, attachments, options).catch((e) => {
+      report.current("Couldn't send", e);
+      throw e;
+    });
   }
 
-  function retry() {
-    const last = [...turns].reverse().find((t) => t.user)?.user;
-    if (last)
-      doSend(
-        last.text,
-        last.attachments,
-        lastOptions.current ?? toSendOptions(initialChoice, "agent"),
-      );
-  }
+  // Retry resends the failed turn's own message. It is offered only on the
+  // latest turn, so the chat's current options are that turn's.
+  const retryNow = useRef<(turn: Turn) => void>(() => {});
+  retryNow.current = (turn) => {
+    if (!turn.user) return;
+    doSend(
+      turn.user.text,
+      turn.user.attachments,
+      lastOptions.current ?? toSendOptions(initialChoice, "agent"),
+    ).catch(() => {});
+  };
+  const retryTurn = useCallback((turn: Turn) => retryNow.current(turn), []);
+  let latest = turns.length - 1;
+  while (latest >= 0 && turns[latest].status === "pending") latest -= 1;
 
   function addFolder() {
     if (!record) return;
@@ -159,9 +182,13 @@ export function ChatView({
       .catch(fail("Couldn't remove the folder"));
   }
 
-  const openUrl = (url: string) => {
-    backend.openUrl(url).catch(fail("Couldn't open the link"));
-  };
+  // Stable, so finished turns (memoized) don't re-render while one streams.
+  const openUrl = useCallback(
+    (url: string) => {
+      backend.openUrl(url).catch((e) => report.current("Couldn't open the link", e));
+    },
+    [backend],
+  );
 
   const summary = summarizeUsage(turns);
   const contextPct = summary?.contextWindow ? contextPercent(summary) : null;
@@ -178,7 +205,9 @@ export function ChatView({
   const slash = useMemo(() => slashItems(session, agents), [session, agents]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // A click in the transcript focuses the chat (tabIndex -1), so ⌃C works there too.
+    // biome-ignore lint/a11y/noStaticElementInteractions: ⌃C from anywhere inside the chat
+    <div tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKeyDown}>
       <div className="flex shrink-0 flex-col gap-1 border-b vt-border px-6 py-1">
         <div className="flex items-center gap-2 text-[11px] vt-muted">
           <span className="min-w-0 flex-1 truncate" title={session?.skills.join(", ")}>
@@ -218,7 +247,12 @@ export function ChatView({
                 </div>
               ))}
               {t.status !== "pending" && (
-                <AgentTurn turn={t} onRetry={retry} openUrl={openUrl} turnActions={turnActions} />
+                <AgentTurn
+                  turn={t}
+                  onRetry={i === latest && t.user ? retryTurn : undefined}
+                  openUrl={openUrl}
+                  turnActions={turnActions}
+                />
               )}
             </div>
           ))}
@@ -226,11 +260,7 @@ export function ChatView({
             <AccessCard
               key={request.id}
               request={request}
-              onAnswer={(allow) => {
-                store
-                  .respondAccess(chatId, request.id, allow)
-                  .catch(fail("Couldn't answer the request"));
-              }}
+              onAnswer={(allow) => store.respondAccess(chatId, request.id, allow)}
             />
           ))}
           <div ref={endRef} />
@@ -254,6 +284,7 @@ export function ChatView({
           </div>
         )}
         <Composer
+          key={chatId}
           backend={backend}
           chatId={chatId}
           modelOptions={modelOptions}

@@ -10,9 +10,18 @@ interface DevServerLike {
   ws: { send(payload: { type: "full-reload" }): void };
 }
 
-/** Dev-only: reloads the app when Voltron UI's built stylesheet changes. */
+/** Packages an app must resolve to one copy (Voltron's peers, plus ProseMirror). */
+export const VOLTRON_DEDUPE: string[];
+
+/**
+ * Dev and build: `resolve.dedupe` with `VOLTRON_DEDUPE`. Dev only: reloads the
+ * app when Voltron UI's built stylesheet changes.
+ */
 export default function voltronDevReload(): {
   name: string;
-  apply: "serve";
+  config(
+    config?: unknown,
+    env?: { command: "build" | "serve"; mode: string },
+  ): { resolve: { dedupe: string[] } };
   configureServer(server: DevServerLike): void;
 };

@@ -131,22 +131,92 @@ pub fn normalize_url(raw: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// The saved connections this build can read. Read entry by entry: one it
+/// can't read (hand-edited, or from a newer build) is skipped here, never the
+/// whole list; `save` and `delete` leave such entries in the setting as they
+/// are.
 pub fn list(store: &dyn SettingsStore) -> Vec<Connection> {
-    store
-        .get(SETTING)
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    let Some(raw) = store.get(SETTING) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<serde_json::Value>>(&raw) {
+        Ok(entries) => entries
+            .into_iter()
+            .filter_map(|e| serde_json::from_value(e).ok())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub fn get(store: &dyn SettingsStore, id: &str) -> Option<Connection> {
     list(store).into_iter().find(|c| c.id == id)
 }
 
-fn write(store: &dyn SettingsStore, all: &[Connection]) -> Result<(), String> {
-    let json = serde_json::to_string(all).map_err(|e| e.to_string())?;
+/// Shown when the connections setting isn't a JSON list: it is never
+/// overwritten.
+pub const UNREADABLE: &str =
+    "The saved connections can't be read, so they weren't changed. Fix or remove the \
+     \"connections\" setting, then try again.";
+
+type Raw = Box<serde_json::value::RawValue>;
+
+/// The setting's entries as stored (none when unset). Entries are edited by
+/// id; every other entry is written back exactly as it was.
+fn raw_entries(store: &dyn SettingsStore) -> Result<Vec<Raw>, String> {
+    match store.get(SETTING) {
+        None => Ok(Vec::new()),
+        Some(raw) => serde_json::from_str(&raw).map_err(|_| UNREADABLE.to_string()),
+    }
+}
+
+fn id_of(entry: &Raw) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    serde_json::from_str::<Id>(entry.get()).ok().map(|i| i.id)
+}
+
+fn write(store: &dyn SettingsStore, entries: &[Raw]) -> Result<(), String> {
+    let json = format!(
+        "[{}]",
+        entries
+            .iter()
+            .map(|e| e.get())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     store
         .set(SETTING, &json)
         .map_err(|e| format!("Couldn't save the connection: {e}"))
+}
+
+/// Adds `connection`, or replaces the entry with its id: its fields are
+/// written over the stored object, so fields this build doesn't know stay.
+fn upsert(store: &dyn SettingsStore, connection: &Connection) -> Result<(), String> {
+    let mut entries = raw_entries(store)?;
+    let mut fields = match serde_json::to_value(connection) {
+        Ok(serde_json::Value::Object(m)) => m,
+        _ => return Err("Couldn't save the connection.".into()),
+    };
+    let to_raw = |v: serde_json::Value| {
+        serde_json::value::to_raw_value(&v)
+            .map_err(|e| format!("Couldn't save the connection: {e}"))
+    };
+    match entries
+        .iter()
+        .position(|e| id_of(e).as_deref() == Some(connection.id.as_str()))
+    {
+        Some(i) => {
+            if let Ok(serde_json::Value::Object(mut old)) = serde_json::from_str(entries[i].get()) {
+                old.append(&mut fields);
+                fields = old;
+            }
+            entries[i] = to_raw(serde_json::Value::Object(fields))?;
+        }
+        None => entries.push(to_raw(serde_json::Value::Object(fields))?),
+    }
+    write(store, &entries)
 }
 
 /// Adds or replaces a connection. A non-empty `key` is stored in `secrets`;
@@ -165,6 +235,8 @@ pub fn save(
     if connection.id.is_empty() {
         connection.id = ulid::Ulid::new().to_string();
     }
+    // An unreadable list is never overwritten: refuse before touching keys.
+    raw_entries(store)?;
     let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     // A saved key never follows the connection to another host unasked.
     if let Some(old) = get(store, &connection.id) {
@@ -178,12 +250,7 @@ pub fn save(
         (_, Some(k)) => secrets.set(&connection.id, &k)?,
         _ => {}
     }
-    let mut all = list(store);
-    match all.iter_mut().find(|c| c.id == connection.id) {
-        Some(existing) => *existing = connection.clone(),
-        None => all.push(connection.clone()),
-    }
-    write(store, &all)?;
+    upsert(store, &connection)?;
     Ok(connection)
 }
 
@@ -216,9 +283,9 @@ pub fn key_for_test(
 }
 
 pub fn delete(store: &dyn SettingsStore, secrets: &dyn Secrets, id: &str) -> Result<(), String> {
-    let mut all = list(store);
-    all.retain(|c| c.id != id);
-    write(store, &all)?;
+    let mut entries = raw_entries(store)?;
+    entries.retain(|e| id_of(e).as_deref() != Some(id));
+    write(store, &entries)?;
     secrets.delete(id)
 }
 
@@ -274,9 +341,8 @@ pub fn migrate_gateway(store: &dyn SettingsStore) {
     else {
         return;
     };
-    let mut all = list(store);
-    if !all.iter().any(|c| c.id == GATEWAY_ID) {
-        all.push(Connection {
+    if !list(store).iter().any(|c| c.id == GATEWAY_ID) {
+        let gateway = Connection {
             id: GATEWAY_ID.into(),
             name: "AI gateway".into(),
             style: ApiStyle::Anthropic,
@@ -284,8 +350,8 @@ pub fn migrate_gateway(store: &dyn SettingsStore) {
             sign_in: SignIn::None,
             models: Vec::new(),
             preset: Some("gateway".into()),
-        });
-        if write(store, &all).is_err() {
+        };
+        if upsert(store, &gateway).is_err() {
             return;
         }
     }

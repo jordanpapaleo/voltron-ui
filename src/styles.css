@@ -568,6 +568,14 @@
     outline-offset: 2px;
     border-radius: 2px;
   }
+  .vt-md-code-lang-label {
+    font-family: var(--font-mono, var(--mono-font, ui-monospace, monospace));
+    font-size: 0.7rem;
+    color: var(--color-base-content);
+    opacity: 0.35;
+    line-height: 1;
+    user-select: none;
+  }
   .vt-md-code-lang-empty {
     font-style: italic;
   }

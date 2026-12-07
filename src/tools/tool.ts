@@ -12,6 +12,11 @@ export interface ToolContext {
   setData(data: unknown): void;
   /** The Dock the tab is in (e.g. to open another tool beside it). */
   dock: DockStore;
+  /**
+   * The tab came back from saved state (an app restart), rather than being
+   * opened in this run. E.g. a restored terminal never re-runs its command.
+   */
+  restored?: boolean;
 }
 
 /** A tool's own section in the app's Settings (e.g. Chat's Models). */

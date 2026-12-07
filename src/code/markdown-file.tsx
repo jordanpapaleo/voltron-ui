@@ -9,6 +9,7 @@ export type MarkdownFileMode = "rendered" | "source";
 
 /** `.md` and `.markdown` files open in the markdown editor. */
 export function isMarkdownPath(path: string): boolean {
+  // Matches "notes.MD" and "a.markdown"; not "a.mdx" or "markdown".
   return /\.(md|markdown)$/i.test(path);
 }
 
@@ -26,6 +27,7 @@ export const LazyMarkdownModeToggle = lazy(() =>
   import("../markdown").then((m) => ({ default: m.MarkdownModeToggle })),
 );
 
+// A URL scheme at the start: matches "https://x" and "data:image/png"; not "img/a.png" or "./a:b.png".
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
@@ -34,6 +36,7 @@ const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
  */
 export function imageFilePath(src: string, folderPath: string, filePath: string): string | null {
   if (URL_SCHEME.test(src) || src.startsWith("//")) return null;
+  // Cuts a query or fragment: "a.png?v=1" -> "a.png"; "a.png" is left as is.
   const clean = src.split(/[?#]/)[0] ?? src;
   let decoded = clean;
   try {

@@ -233,3 +233,70 @@ describe("layout", () => {
     expect(root.sizes[0]).toBeCloseTo(0.6);
   });
 });
+
+describe("divider drag previews and commits once", () => {
+  beforeAll(() => {
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    proto.setPointerCapture ??= () => {};
+    proto.releasePointerCapture ??= () => {};
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function two() {
+    const layout = createPaneLayout({
+      storageKey: "panes",
+      initial: splitPane(singlePane("a"), "a", "row", "b"),
+    });
+    const view = setup({ layout });
+    const workspace = view.container.querySelector("[data-vt-workspace]") as HTMLElement;
+    workspace.getBoundingClientRect = () =>
+      ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 500,
+        right: 1000,
+        bottom: 500,
+      }) as DOMRect;
+    return { ...view, separator: screen.getByRole("separator", { name: "Resize panes" }) };
+  }
+  const sizes = (layout: PaneLayout) => (layout.getState().root as { sizes: number[] }).sizes;
+
+  it("drag writes localStorage once, and previews the panes meanwhile", () => {
+    const { layout, separator } = two();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const paneA = document.querySelector('[data-vt-pane="a"]') as HTMLElement;
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 500, clientY: 0 });
+    for (const x of [520, 560, 600]) {
+      fireEvent.pointerMove(separator, { pointerId: 1, clientX: x, clientY: 0 });
+    }
+    expect(Number.parseFloat(paneA.style.width)).toBeCloseTo(60);
+    expect(sizes(layout)[0]).toBeCloseTo(0.5);
+    fireEvent.pointerUp(separator, { pointerId: 1, clientX: 600, clientY: 0 });
+    expect(setItem.mock.calls.filter(([key]) => key === "panes")).toHaveLength(1);
+    expect(sizes(layout)[0]).toBeCloseTo(0.6);
+  });
+
+  it("cancel reverts", () => {
+    const { layout, separator } = two();
+    const paneA = document.querySelector('[data-vt-pane="a"]') as HTMLElement;
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 500, clientY: 0 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 700, clientY: 0 });
+    fireEvent.pointerCancel(separator, { pointerId: 1 });
+    expect(Number.parseFloat(paneA.style.width)).toBeCloseTo(50);
+    expect(sizes(layout)[0]).toBeCloseTo(0.5);
+  });
+
+  it("unmount mid-drag restores body cursor and userSelect", () => {
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    const { unmount, separator } = two();
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 500, clientY: 0 });
+    expect(document.body.style.cursor).toBe("col-resize");
+    unmount();
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+  });
+});

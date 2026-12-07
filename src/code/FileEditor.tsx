@@ -102,6 +102,11 @@ function EditorPane({
   /** What's on disk (and its version), and what's in the editor. */
   const saved = useRef("");
   const version = useRef<string | null>(null);
+  /**
+   * The engine has given this file a version. Once it has, a missing version
+   * means "can't tell what's on disk", never "overwrite without checking".
+   */
+  const versioned = useRef(false);
   const current = useRef("");
   const saving = useRef(false);
   /** Saves started; a reload read before a save is stale once it lands. */
@@ -130,12 +135,16 @@ function EditorPane({
   /** Shows what's on disk, replacing the editor's text. */
   const show = (p: Preview) => {
     saved.current = current.current = p.text ?? "";
-    version.current = p.version ?? null;
+    adoptVersion(p);
     // A loaded markdown editor reloads in place: not an edit, and not undoable.
     if (markdown && md.current) md.current.setMarkdown(saved.current);
     else setLoads((n) => n + 1);
     setPreview(p);
     mark(false);
+  };
+  const adoptVersion = (p: Preview) => {
+    version.current = p.version ?? null;
+    if (version.current !== null) versioned.current = true;
   };
   const read = () => backend.filePreview(folderId, path);
 
@@ -166,7 +175,12 @@ function EditorPane({
         if (!live.current || saves.current !== savesBefore) return;
         if (editorText() !== saved.current) return;
         if ((p.text ?? "") !== saved.current) show(p);
-        else version.current = p.version ?? null;
+        else {
+          // Same text, but the file may now be truncated, binary or lossy (it
+          // grew past the preview cap): that metadata decides read-only.
+          adoptVersion(p);
+          setPreview(p);
+        }
       })
       .catch(() => {});
   }, [refreshKey]);
@@ -203,6 +217,12 @@ function EditorPane({
     saving.current = true;
     saves.current += 1;
     try {
+      // A versioned file that lost its version can't be checked: treat it as
+      // changed on disk. Only the explicit Overwrite confirm writes unchecked.
+      if (versioned.current && version.current === null) {
+        await resolveConflict(text);
+        return;
+      }
       await write(text, version.current).catch((e) => {
         if (!isFileChangedError(e)) throw e;
         return resolveConflict(text);
@@ -246,7 +266,7 @@ function EditorPane({
             <LazyMarkdownModeToggle mode={markdownMode} onModeChange={onMarkdownModeChange} />
           </Suspense>
         )}
-        {dirty && (
+        {dirty && preview && !preview.binary && !reason && (
           <button
             type="button"
             className="shrink-0 text-primary hover:underline"
