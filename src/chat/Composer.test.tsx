@@ -555,3 +555,15 @@ describe("a send that fails or waits", () => {
     expect(onSend).toHaveBeenLastCalledWith("two", [], expect.anything());
   });
 });
+
+describe("box size", () => {
+  it("starts five lines tall and grows with the text up to ten lines, then scrolls", () => {
+    const { box } = setup();
+    expect(box).toHaveAttribute("rows", "5");
+    expect(box.className).toContain("min-h-[calc(5lh_+_0.5rem)]");
+    expect(box.className).toContain("max-h-[calc(10lh_+_0.5rem)]");
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 180 });
+    fireEvent.change(box, { target: { value: "one\ntwo\nthree\nfour\nfive\nsix\nseven" } });
+    expect((box as HTMLTextAreaElement).style.height).toBe("180px");
+  });
+});

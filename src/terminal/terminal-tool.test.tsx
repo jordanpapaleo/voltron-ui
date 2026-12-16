@@ -511,3 +511,14 @@ describe("restored command tabs never run by themselves", () => {
     );
   });
 });
+
+it("pads the terminal outside the element xterm fits, so the last line clears the edge", async () => {
+  const { container } = setup();
+  await userEvent.click(screen.getByRole("button", { name: "Add tool" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+  await waitFor(() => expect(container.querySelector(".vt-terminal")).not.toBeNull());
+  const host = container.querySelector(".vt-terminal") as HTMLElement;
+  // FitAddon measures the host's full height, padding included.
+  expect(host.className).not.toMatch(/\bp[xyb]?-/);
+  expect(host.parentElement?.className).toMatch(/\bpb-3\b/);
+});

@@ -241,3 +241,47 @@ fn close_all_kills_children() {
     }
     assert!(pty.list("s1").is_empty() && pty.list("s2").is_empty());
 }
+
+#[test]
+fn a_command_runs_in_an_interactive_login_shell() {
+    // Interactive, so ~/.zshrc loads (nvm, aliases): a command finds what the
+    // user's own terminal finds. The fake shell prints the flags it got.
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join("fake-shell");
+    std::fs::write(&shell, "#!/bin/sh\necho \"ARGS:$*\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sink = Arc::new(Collect::default());
+    let pty = PtyManager::new(sink.clone());
+    let mut s = spec(dir.path(), Some("yarn dev"));
+    s.shell = Some(shell.display().to_string());
+    pty.open(s).unwrap();
+    wait("exit", || !sink.exits.lock().unwrap().is_empty());
+    assert!(
+        sink.out.lock().unwrap().contains("ARGS:-ilc yarn dev"),
+        "{}",
+        sink.out.lock().unwrap()
+    );
+}
+
+#[test]
+fn sessions_dont_inherit_the_apps_npm_settings() {
+    // An app started by `npm start` carries npm_config_prefix, which stops
+    // nvm from loading the user's Node in the session's ~/.zshrc.
+    std::env::set_var("npm_config_prefix", "/somewhere");
+    std::env::set_var("npm_lifecycle_event", "start");
+    let dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(Collect::default());
+    let pty = PtyManager::new(sink.clone());
+    pty.open(spec(
+        dir.path(),
+        Some("echo \"P=[$npm_config_prefix] L=[$npm_lifecycle_event]\""),
+    ))
+    .unwrap();
+    wait("exit", || !sink.exits.lock().unwrap().is_empty());
+    assert!(
+        sink.out.lock().unwrap().contains("P=[] L=[]"),
+        "{}",
+        sink.out.lock().unwrap()
+    );
+}

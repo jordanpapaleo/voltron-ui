@@ -81,6 +81,12 @@
     background: var(--color-base-100);
     overflow: hidden;
   }
+  /* The chat message box: the same surface as a tool window, a .vt-pane
+     (base-100, its border) under a Nav's base-200 at 40%. */
+  .vt-composer {
+    border: 1px solid color-mix(in srgb, var(--color-base-content) 12%, transparent);
+    background: color-mix(in srgb, var(--color-base-200) 40%, var(--color-base-100));
+  }
   .vt-pane-header {
     border-bottom: 1px solid color-mix(in srgb, var(--color-base-content) 8%, transparent);
     user-select: none;

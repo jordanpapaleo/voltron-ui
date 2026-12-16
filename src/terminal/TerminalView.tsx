@@ -96,5 +96,11 @@ export function TerminalView({
       term.dispose();
     };
   }, [backend, sessionId]);
-  return <div ref={host} className="vt-terminal h-full w-full px-2 py-1" />;
+  // Padding goes on a wrapper: FitAddon sizes the grid to the host's full
+  // height, so padding on the host itself would push the last line to the edge.
+  return (
+    <div className="h-full w-full px-2 pt-1 pb-3">
+      <div ref={host} className="vt-terminal h-full w-full" />
+    </div>
+  );
 }

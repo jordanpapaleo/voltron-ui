@@ -1,6 +1,6 @@
 // The message box: text, image attachments, mode/model pickers, context
 // meter and Send. Enter sends, Shift+Enter makes a new line. Ported from Forge.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MenuButton } from "../chrome/MenuButton";
 import type { ChatBackend } from "./backend";
 import { ArrowUpIcon, CodeBranchIcon, PlusIcon, TimesIcon } from "./icons";
@@ -105,6 +105,15 @@ export function Composer({
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashClosed, setSlashClosed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  // The box fits its text: five lines at least, ten at most, then it scrolls
+  // (the min/max are CSS; this sets the height between them).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measures when the text changes
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
   // `/name` being typed at the very start, before any space.
   // Matches "/re" and "/"; not "hi /re" (not at the start) or "/re x" (a space ended the name).
   const slashQuery = /^\/(\S*)$/.exec(text)?.[1];
@@ -246,7 +255,7 @@ export function Composer({
     <>
       <fieldset
         aria-label="Composer"
-        className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border vt-border bg-base-100 p-2"
+        className="vt-composer m-0 flex min-w-0 flex-col gap-2 rounded-xl p-2"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -303,10 +312,10 @@ export function Composer({
         <label className="flex flex-col">
           <span className="sr-only">Message the agent</span>
           <textarea
-            rows={2}
+            rows={5}
             value={text}
             placeholder={placeholder}
-            className="min-h-[3rem] resize-none bg-transparent px-2 py-1 outline-none"
+            className="min-h-[calc(5lh_+_0.5rem)] max-h-[calc(10lh_+_0.5rem)] resize-none overflow-y-auto bg-transparent px-2 py-1 outline-none"
             style={{ fontSize: "var(--chat-font-size, 14px)" }}
             ref={box}
             aria-controls={slashOpen ? "slash-menu" : undefined}

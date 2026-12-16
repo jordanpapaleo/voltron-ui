@@ -97,10 +97,12 @@ impl PtyManager {
             .unwrap_or_else(|| "/bin/zsh".into());
         let mut cmd = CommandBuilder::new(&shell);
         // Any session can run a command (dev server, gh sign-in); without
-        // one it's an interactive login shell.
+        // one it's an interactive login shell. A command runs in one too, so
+        // ~/.zshrc loads (nvm, aliases) and it finds what the user's own
+        // terminal finds.
         let title = match &spec.command {
             Some(command) => {
-                cmd.args(["-lc", command]);
+                cmd.args(["-ilc", command]);
                 command.clone()
             }
             None => {
@@ -113,6 +115,11 @@ impl PtyManager {
         };
         cmd.cwd(&spec.cwd);
         cmd.env("PATH", &spec.path_env);
+        // npm's settings from an app started by `npm start` would stop nvm
+        // from loading the user's Node in ~/.zshrc.
+        for k in voltron_env::npm_vars() {
+            cmd.env_remove(k);
+        }
         cmd.env("TERM", "xterm-256color");
         let child = pair
             .slave
