@@ -1,6 +1,6 @@
 // One agent turn: thought row, prose, steps card, error block. Ported from Forge.
-import { type ReactNode, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { createContext, memo, type ReactNode, useContext, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AngleDownIcon } from "../chrome/icons";
 import {
@@ -14,43 +14,54 @@ import type { Step, Turn } from "./turns";
 
 type OpenUrl = (url: string) => void;
 
-function Prose({ text, openUrl }: { text: string; openUrl?: OpenUrl }) {
-  return (
-    <div className="vt-chat-prose">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          // Images in agent output are shown as links: auto-loading a remote
-          // URL could leak data the agent was tricked into putting in it.
-          img: ({ src, alt }) => (
-            <a
-              href={typeof src === "string" ? src : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                if (typeof src === "string") openUrl?.(src);
-              }}
-            >
-              🖼 {alt || "image"}
-            </a>
-          ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              onClick={(e) => {
-                e.preventDefault();
-                if (href) openUrl?.(href);
-              }}
-            >
-              {children}
-            </a>
-          ),
+// The renderer config is module-level so a re-render doesn't re-parse prose
+// with "new" plugins and components; links reach `openUrl` through context.
+const OpenUrlContext = createContext<OpenUrl | undefined>(undefined);
+const REMARK_PLUGINS = [remarkGfm];
+const COMPONENTS: Components = {
+  // Images in agent output are shown as links: auto-loading a remote
+  // URL could leak data the agent was tricked into putting in it.
+  img: function ProseImage({ src, alt }) {
+    const openUrl = useContext(OpenUrlContext);
+    return (
+      <a
+        href={typeof src === "string" ? src : undefined}
+        onClick={(e) => {
+          e.preventDefault();
+          if (typeof src === "string") openUrl?.(src);
         }}
       >
-        {text}
-      </ReactMarkdown>
+        🖼 {alt || "image"}
+      </a>
+    );
+  },
+  a: function ProseLink({ href, children }) {
+    const openUrl = useContext(OpenUrlContext);
+    return (
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          if (href) openUrl?.(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  },
+};
+
+const Prose = memo(function Prose({ text, openUrl }: { text: string; openUrl?: OpenUrl }) {
+  return (
+    <div className="vt-chat-prose">
+      <OpenUrlContext.Provider value={openUrl}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
+          {text}
+        </ReactMarkdown>
+      </OpenUrlContext.Provider>
     </div>
   );
-}
+});
 
 function StatusIcon({ status }: { status: Step["status"] }) {
   if (status === "running")
@@ -125,14 +136,16 @@ function StepsCard({
   );
 }
 
-export function AgentTurn({
+/** Memoized: while a chat streams, finished turns (same object) skip rendering. */
+export const AgentTurn = memo(function AgentTurn({
   turn,
   onRetry,
   openUrl,
   turnActions,
 }: {
   turn: Turn;
-  onRetry: () => void;
+  /** Resends this turn's message; without it (a historical failure) there is no Retry. */
+  onRetry?: (turn: Turn) => void;
   /** Opens a link from the agent's prose outside the app. */
   openUrl?: OpenUrl;
   /** The app's actions for a step (Forge: "Open" a command in its Terminal). */
@@ -175,8 +188,8 @@ export function AgentTurn({
           <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
             {turn.error.message}
           </span>
-          {turn.error.retryable && (
-            <button type="button" className="btn btn-xs" onClick={onRetry}>
+          {turn.error.retryable && onRetry && (
+            <button type="button" className="btn btn-xs" onClick={() => onRetry(turn)}>
               Retry
             </button>
           )}
@@ -184,4 +197,4 @@ export function AgentTurn({
       )}
     </div>
   );
-}
+});

@@ -2,9 +2,10 @@
 // from: the chat's last one, else the app's defaults in order (Forge: the
 // workspace's, then the app's). A choice is saved as the key
 // `runtime|model|connectionId`.
+import type { Runtime } from "../common/types";
 import type { AgentMode, Chat, SendOptions } from "./types";
 
-export type Runtime = "claude-code" | "codex";
+export type { Runtime };
 
 export interface Choice {
   runtime: Runtime;

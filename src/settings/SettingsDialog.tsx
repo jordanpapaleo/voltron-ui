@@ -1,10 +1,12 @@
 // The Settings window, in Forge's layout: sections listed on the left, the
 // chosen section on the right. Apps compose it from Sections; the dialog owns
-// navigation, keyboard, closing and focus.
+// navigation, keyboard, closing and focus. It is modal: the rest of the app
+// is inert while it's open and Tab stays inside it (and the menus it opens).
 import {
   Children,
   isValidElement,
   type ReactElement,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -33,6 +35,45 @@ export interface SettingsDialogProps {
   onSectionChange?: (id: string) => void;
   title?: string;
   children: ReactNode;
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** A real Tab stop: not roving (-1), not a hidden input, and displayed. */
+function isTabStop(el: HTMLElement): boolean {
+  if (el.tabIndex < 0) return false;
+  if (el instanceof HTMLInputElement && el.type === "hidden") return false;
+  if (el.closest("[hidden]")) return false;
+  // Layout-less environments (tests) report no rects for anything; trust them there.
+  const laidOut = document.body.getClientRects().length > 0;
+  return !laidOut || el.getClientRects().length > 0;
+}
+
+/**
+ * Makes everything outside `el` inert (its ancestors' siblings); returns the undo.
+ * An element carrying `data-vt-keep-live` is skipped: mark an app's toast
+ * region with it so a toast stays readable and dismissable while Settings is
+ * open. It must be a sibling of the app root or of the dialog's ancestors, not
+ * nested inside the root (an inert ancestor makes its children inert too).
+ */
+function inertOutside(el: HTMLElement): () => void {
+  const made: Element[] = [];
+  for (let node: HTMLElement | null = el; node && node !== document.body; ) {
+    const parent: HTMLElement | null = node.parentElement;
+    for (const sibling of Array.from(parent?.children ?? [])) {
+      if (sibling === node || sibling.hasAttribute("inert")) continue;
+      // Leave scripts and styles alone; menus portalled later are new nodes.
+      if (sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE") continue;
+      if (sibling.hasAttribute("data-vt-keep-live")) continue;
+      sibling.setAttribute("inert", "");
+      made.push(sibling);
+    }
+    node = parent;
+  }
+  return () => {
+    for (const sibling of made) sibling.removeAttribute("inert");
+  };
 }
 
 function CloseIcon() {
@@ -71,6 +112,8 @@ export function SettingsDialog({
   const current = section !== undefined && ids.includes(section) ? section : own;
   const active = sections.find((s) => s.props.id === current) ?? sections[0];
   const tabs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const backdrop = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -85,17 +128,47 @@ export function SettingsDialog({
   // biome-ignore lint/correctness/useExhaustiveDependencies: mount/unmount only
   useLayoutEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    const restore = backdrop.current ? inertOutside(backdrop.current) : () => {};
     tabs.current[current]?.focus();
-    return () => opener?.focus?.();
+    return () => {
+      restore();
+      opener?.focus?.();
+    };
   }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeRef.current();
+      // Escape in an open menu closes just the menu (it listens too). Only
+      // live menus count: the background's are inert while Settings is open.
+      const openMenu = Array.from(document.querySelectorAll('[role="menu"]')).some(
+        (menu) => !menu.closest("[inert]"),
+      );
+      if (event.key === "Escape" && !openMenu) {
+        closeRef.current();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  // Tab and Shift-Tab wrap around inside the dialog. Keys from a menu it
+  // opened (portalled, so outside it in the DOM) are left to the menu.
+  const trapTab = (event: ReactKeyboardEvent) => {
+    const box = dialog.current;
+    if (event.key !== "Tab" || !box || !box.contains(event.target as Node)) return;
+    const focusable = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(isTabStop);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const at = document.activeElement;
+    if (event.shiftKey && (at === first || at === box)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && at === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const step = (delta: number) => {
     const index = ids.indexOf(current);
@@ -106,6 +179,7 @@ export function SettingsDialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes via the document listener
     // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click closes, like the apps' modals
     <div
+      ref={backdrop}
       data-testid="vt-settings-backdrop"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
       onClick={(event) => {
@@ -113,8 +187,10 @@ export function SettingsDialog({
       }}
     >
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
+        onKeyDown={trapTab}
         aria-labelledby="vt-settings-title"
         className="vt-border flex h-[560px] max-h-full w-[780px] max-w-full overflow-hidden rounded-xl border bg-base-100 text-base-content shadow-2xl"
       >

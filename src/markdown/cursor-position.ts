@@ -1,4 +1,5 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { highlightCanOpen, highlightCloseAt, underlineCloseAt } from "./inline-delimiters";
 
 /**
  * Cursor mapping between the rich-text editor and the raw markdown textarea.
@@ -83,23 +84,41 @@ function splitLines(md: string): LineSpan[] {
 /** CommonMark's escapable punctuation set. */
 const ESCAPABLE = new Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~");
 
+// Matches "  \t", ""; not " x".
 const RE_BLANK = /^[ \t]*$/;
+// Matches " \n "; not " a ".
 const RE_WHITESPACE_ONLY = /^\s*$/;
-const RE_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Inside a list item a fence sits at the item's content indent, which can be
+// deeper than 3 spaces (`- a` / `  - b` / `    ````).
+// Matches "    ```js"; not "``" (fewer than three).
+const RE_NESTED_FENCE = /^( *)(`{3,}|~{3,})(.*)$/;
+// Matches "- - -", "***"; not "--" (needs three) or "-*-" (mixed).
 const RE_THEMATIC_BREAK = /^ {0,3}([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
+// Matches "## Title", "#"; not "#Title" or "####### x" (seven).
 const RE_HEADING = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
+// Matches " ##" at the end of "Title ##"; not "C#".
 const RE_HEADING_TRAILING_HASHES = /[ \t]+#+[ \t]*$/;
+// Matches "> quote"; not "    > code" (four spaces).
 const RE_BLOCKQUOTE = /^ {0,3}>[ \t]?/;
+// Matches "- a", "12. a", "1) a"; not "-a" or "1.5".
 const RE_LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 // markdown-it-task-lists only converts a checkbox that is followed by a space
 // *and* actual content — `- [ ]` on its own stays the literal text "[ ]".
+// Matches "[x] done", "[ ] todo"; not "[ ]" alone or "[xx] a".
 const RE_TASK_MARKER = /^\\?\[[xX ]?\\?\][ \t]+(?=\S)/;
+// Matches "![alt](a.png \"t\")"; not "text ![alt](a.png)".
 const RE_IMAGE_ONLY = /^!\[[^\]]*\]\([^\s)]*(?:[ \t]+"[^"]*")?\)$/;
+// Matches "| a | b |"; not "a | b".
 const RE_TABLE_ROW = /^ {0,3}\|/;
+// Matches "| --- | :-: |"; not "| a | b |".
 const RE_TABLE_DELIMITER = /^ {0,3}\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*:?-*:?[ \t]*\|?[ \t]*$/;
+// Matches the tail of "a  "; not "a".
 const RE_TRAILING_WS = /[ \t]+$/;
+// Matches the head of "  a"; not "a ".
 const RE_LEADING_WS = /^[ \t]+/;
+// Matches "===", "  = "; not "-==".
 const RE_SETEXT_UNDERLINE = /^ {0,3}=+[ \t]*$/;
+// Matches "<https://x.io>"; not "<x.io>" (no scheme) or "<a b:c>".
 const RE_AUTOLINK = /^<[a-zA-Z][a-zA-Z0-9+.-]*:[^<>\s]*>/;
 
 /**
@@ -286,7 +305,9 @@ const NAMED_ENTITIES = new Set([
   "oline",
 ]);
 
+// Matches "&#169;", "&#x1F600;"; not "&#;" or "&#xZZ;".
 const RE_NUMERIC_ENTITY = /^&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});/;
+// Matches "&amp;"; not "&a;" (one letter) or "& amp;".
 const RE_NAMED_ENTITY = /^&([a-zA-Z][a-zA-Z0-9]{1,31});/;
 
 /**
@@ -314,8 +335,9 @@ function isWhitespace(ch: string | undefined): boolean {
  * Classify every character of `md` as syntax, content, or block separator.
  *
  * Modelled on the behaviour observed from the app's actual TipTap + markdown-it
- * configuration (`html: false`, `linkify: false`, `breaks: false`, Highlight and
- * Underline have no markdown-it rules, wiki links are plain text).
+ * configuration (`html: false`, `linkify: false`, `breaks: false`, `==highlight==`
+ * and `<u>underline</u>` as the only mark syntax beyond CommonMark, wiki links
+ * are plain text).
  */
 function classifyMarkdown(md: string): Uint8Array {
   const kinds = new Uint8Array(md.length); // defaults to SYNTAX
@@ -338,6 +360,13 @@ function classifyMarkdown(md: string): Uint8Array {
   let fenceChar = "`";
   let fenceLength = 0;
   let fenceBodyStarted = false;
+  /** Leading spaces of the opening fence; markdown-it strips up to this many from each code line. */
+  let fenceIndent = 0;
+  /**
+   * The last block was a list item (or its continuation), so an indented line is
+   * list content, not an indented code block, and a fence may sit deeper than 3.
+   */
+  let inList = false;
   let tableState: "none" | "header" | "body" = "none";
 
   const set = (index: number, kind: Kind) => {
@@ -469,6 +498,23 @@ function classifyMarkdown(md: string): Uint8Array {
         }
       }
 
+      // Highlight `==x==` and underline `<u>x</u>`: the delimiters are syntax.
+      // Same open/close rules as the parser (inline-delimiters.ts).
+      {
+        const open =
+          ch === "=" && highlightCanOpen(md, i)
+            ? { length: 2, close: highlightCloseAt(md, i + 2, to), closeLength: 2 }
+            : ch === "<" && md.startsWith("<u>", i)
+              ? { length: 3, close: underlineCloseAt(md, i + 3, to), closeLength: 4 }
+              : null;
+        if (open && open.close > 0) {
+          scanInline(i + open.length, open.close);
+          lastTokenWasElement = true;
+          i = open.close + open.closeLength;
+          continue;
+        }
+      }
+
       // Emphasis / strong / strike delimiters.
       if (ch === "*" || ch === "_" || ch === "~") {
         const consumed = scanEmphasis(md, i, to, scanInline);
@@ -505,29 +551,40 @@ function classifyMarkdown(md: string): Uint8Array {
 
     // --- inside a fenced code block -------------------------------------
     if (inFence) {
-      const closing = RE_FENCE.exec(raw);
+      const closing = RE_NESTED_FENCE.exec(raw);
       if (
         closing &&
-        closing[1][0] === fenceChar &&
-        closing[1].length >= fenceLength &&
-        !closing[2].trim()
+        closing[1].length <= fenceIndent + 3 &&
+        closing[2][0] === fenceChar &&
+        closing[2].length >= fenceLength &&
+        !closing[3].trim()
       ) {
         inFence = false;
         continue; // the closing fence is pure syntax
       }
       // Code lines are verbatim; the newlines *between* them are real characters.
+      // The fence's own indent (a list item's content indent) is not code.
       if (fenceBodyStarted) markPrecedingNewline(start, CONTENT);
       fenceBodyStarted = true;
-      for (let i = start; i < end; i++) set(i, CONTENT);
+      let bodyStart = start;
+      while (bodyStart < end && bodyStart - start < fenceIndent && md[bodyStart] === " ") {
+        bodyStart++;
+      }
+      for (let i = bodyStart; i < end; i++) set(i, CONTENT);
       continue;
     }
 
     // --- opening fence ---------------------------------------------------
-    const fence = RE_FENCE.exec(raw);
-    if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
+    const nested = RE_NESTED_FENCE.exec(raw);
+    const fence =
+      nested && (nested[1].length <= 3 || inList)
+        ? { indent: nested[1].length, marker: nested[2], info: nested[3] }
+        : null;
+    if (fence && !(fence.marker[0] === "`" && fence.info.includes("`"))) {
       inFence = true;
-      fenceChar = fence[1][0];
-      fenceLength = fence[1].length;
+      fenceChar = fence.marker[0];
+      fenceLength = fence.marker.length;
+      fenceIndent = fence.indent;
       fenceBodyStarted = false;
       startTextBlock(start - 1);
       openParagraph = false;
@@ -556,6 +613,31 @@ function classifyMarkdown(md: string): Uint8Array {
       continue;
     }
     wasBlank = false;
+
+    // --- indented code block ----------------------------------------------
+    // Four or more spaces, outside a list and not continuing a paragraph. The
+    // block runs over later indented lines and the blank lines between them;
+    // trailing blank lines are not part of it. markdown-it strips 4 columns.
+    if (!inList && !openParagraph && /^ {4}/.test(raw)) {
+      let last = li;
+      for (let j = li + 1; j < lines.length; j++) {
+        const text = md.slice(lines[j].start, lines[j].end);
+        if (RE_BLANK.test(text)) continue;
+        if (!/^ {4}/.test(text)) break;
+        last = j;
+      }
+      startTextBlock(start - 1);
+      for (let k = li; k <= last; k++) {
+        const line = lines[k];
+        if (k > li) markPrecedingNewline(line.start, CONTENT);
+        for (let i = Math.min(line.start + 4, line.end); i < line.end; i++) set(i, CONTENT);
+      }
+      li = last;
+      openParagraph = false;
+      hardBreakPending = false;
+      tableState = "none";
+      continue;
+    }
 
     // --- setext underline (`Title` / `=====`) ------------------------------
     // The line above already opened a text block; the underline only re-types it.
@@ -628,6 +710,7 @@ function classifyMarkdown(md: string): Uint8Array {
     // --- ATX heading ------------------------------------------------------
     const heading = RE_HEADING.exec(rest);
     if (heading) {
+      inList = false;
       startTextBlock(start - 1);
       const bodyStart = contentStart + heading[0].length;
       let bodyEnd = trimTrailing(md, bodyStart, end);
@@ -645,7 +728,28 @@ function classifyMarkdown(md: string): Uint8Array {
       let bodyStart = contentStart + listItem[0].length;
       const task = RE_TASK_MARKER.exec(md.slice(bodyStart, end));
       if (task) bodyStart += task[0].length;
+      inList = true;
       startTextBlock(start - 1);
+      // An item that starts with a fence (`- ```js`) holds an empty first
+      // paragraph (the block just started), then the code block. The code
+      // lines sit at the item's content indent. (A task marker before a fence
+      // is not this case: it parses as a paragraph.)
+      const itemFence = task ? null : RE_NESTED_FENCE.exec(md.slice(bodyStart, end));
+      if (
+        itemFence &&
+        itemFence[1] === "" &&
+        !(itemFence[2][0] === "`" && itemFence[3].includes("`"))
+      ) {
+        startTextBlock(bodyStart); // the fence marker is syntax
+        inFence = true;
+        fenceChar = itemFence[2][0];
+        fenceLength = itemFence[2].length;
+        fenceIndent = bodyStart - start;
+        fenceBodyStarted = false;
+        openParagraph = false;
+        hardBreakPending = false;
+        continue;
+      }
       const { bodyEnd, hardBreak } = trimParagraphTail(md, bodyStart, end);
       scanLine(bodyStart, bodyEnd);
       openParagraph = true;
@@ -670,6 +774,8 @@ function classifyMarkdown(md: string): Uint8Array {
         hardBreakPending || previousLineEndedWithElement ? SYNTAX : CONTENT,
       );
     } else {
+      // A new paragraph at the margin ends any list; an indented one continues it.
+      if (!/^[ \t]/.test(raw)) inList = false;
       startTextBlock(start - 1);
     }
     const leading = RE_LEADING_WS.exec(rest);

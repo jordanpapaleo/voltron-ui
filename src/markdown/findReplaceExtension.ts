@@ -51,6 +51,41 @@ export function findMatchesInDocument(
   return matches;
 }
 
+/** Keep an active index inside `matches`: -1 when empty, else clamped to the last. */
+function clampIndex(index: number, matches: readonly unknown[]): number {
+  if (matches.length === 0) return -1;
+  return Math.min(Math.max(index, 0), matches.length - 1);
+}
+
+/** Index of the match starting nearest to `pos` (-1 when there are none). */
+export function nearestMatchIndex(matches: ReadonlyArray<{ from: number }>, pos: number): number {
+  let best = -1;
+  for (let i = 0; i < matches.length; i++) {
+    if (best === -1 || Math.abs(matches[i].from - pos) < Math.abs(matches[best].from - pos)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+/**
+ * The ranges that are still matches for the query in `doc`. Checked right
+ * before replacing, so a replacement never lands on text that stopped
+ * matching (under the current case and whole-word options).
+ */
+function currentMatches(
+  doc: Node,
+  ranges: ReadonlyArray<{ from: number; to: number }>,
+  s: FindReplacePluginState,
+): Array<{ from: number; to: number }> {
+  const live = new Set(
+    findMatchesInDocument(doc, s.query, s.caseSensitive, s.wholeWord).map(
+      (m) => `${m.from}:${m.to}`,
+    ),
+  );
+  return ranges.filter((m) => live.has(`${m.from}:${m.to}`));
+}
+
 /**
  * Scroll this editor's active match to the middle of the view. Scoped to the
  * editor's own DOM: two editors can be on screen (a main note and a pinned one).
@@ -93,18 +128,30 @@ export const FindReplaceExtension = Extension.create({
             activeMatchIndex: -1,
             isOpen: false,
           }),
-          apply(tr, prev) {
-            const action = tr.getMeta(findReplacePluginKey) as FindReplaceAction | undefined;
-            if (!action) {
-              if (!tr.docChanged || prev.matches.length === 0) return prev;
-              const mapped = prev.matches
-                .map((m) => ({
-                  from: tr.mapping.map(m.from),
-                  to: tr.mapping.map(m.to, -1),
-                }))
-                .filter((m) => m.from < m.to);
-              return { ...prev, matches: mapped };
+          apply(tr, current) {
+            // Any document change re-runs the search, so a match is never a
+            // stale range that merely mapped through the edit.
+            let prev = current;
+            if (tr.docChanged && prev.query) {
+              const active = prev.matches[prev.activeMatchIndex];
+              const matches = findMatchesInDocument(
+                tr.doc,
+                prev.query,
+                prev.caseSensitive,
+                prev.wholeWord,
+              );
+              prev = {
+                ...prev,
+                matches,
+                // Stay on the same occurrence: the live match nearest to where
+                // the active one moved, not whatever now sits at its index.
+                activeMatchIndex: active
+                  ? nearestMatchIndex(matches, tr.mapping.map(active.from))
+                  : clampIndex(prev.activeMatchIndex, matches),
+              };
             }
+            const action = tr.getMeta(findReplacePluginKey) as FindReplaceAction | undefined;
+            if (!action) return prev;
             switch (action.type) {
               case "OPEN":
                 return { ...prev, isOpen: true };
@@ -233,7 +280,7 @@ export const FindReplaceExtension = Extension.create({
           const s = findReplacePluginKey.getState(state);
           if (!s || s.activeMatchIndex < 0) return false;
           const match = s.matches[s.activeMatchIndex];
-          if (!match) return false;
+          if (!match || currentMatches(state.doc, [match], s).length === 0) return false;
           if (dispatch) {
             tr.insertText(replacement, match.from, match.to);
             tr.setMeta(findReplacePluginKey, {
@@ -253,8 +300,10 @@ export const FindReplaceExtension = Extension.create({
           if (!editor.isEditable) return false;
           const s = findReplacePluginKey.getState(state);
           if (!s || s.matches.length === 0) return false;
+          const targets = currentMatches(state.doc, s.matches, s);
+          if (targets.length === 0) return false;
           if (dispatch) {
-            for (const { from, to } of [...s.matches].reverse()) {
+            for (const { from, to } of [...targets].reverse()) {
               tr.insertText(replacement, from, to);
             }
             tr.setMeta(findReplacePluginKey, {

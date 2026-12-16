@@ -44,11 +44,7 @@ fn command(bin: &Path, envs: &[(String, String)]) -> Command {
 }
 
 fn kill_group(pid: u32) {
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", &format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    voltron_env::signal_group(pid, "KILL");
 }
 
 /// `codex` on the login PATH.

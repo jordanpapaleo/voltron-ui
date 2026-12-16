@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { createDock, useDock } from "./dock-store";
+import { createDock, pruneUnknownTools, useDock } from "./dock-store";
 import { emptyDock, groupIds, stackLayout } from "./model";
 
 beforeEach(() => {
@@ -190,6 +190,30 @@ describe("focusTool", () => {
     expect(dock.getState().layout.activeId).toBe("notes");
   });
 
+  it("focusTool and single-instance openTool reveal a tab hidden behind a maximized window", () => {
+    const dock = createDock({
+      storageKey: "left",
+      initial: stackLayout([
+        { id: "notes", tool: "notes" },
+        { id: "tags", tool: "tags" },
+      ]),
+    });
+    dock.toggleMaximizeGroup("tags");
+    expect(dock.getState().layout.maximizedId).toBe("tags");
+    expect(dock.focusTool("notes")).toBe(true);
+    expect(dock.getState().layout.maximizedId).toBeNull();
+    expect(dock.getState().layout.activeId).toBe("notes");
+
+    dock.toggleMaximizeGroup("tags");
+    dock.openTool({ id: "notes" });
+    expect(dock.getState().layout.maximizedId).toBeNull();
+    expect(dock.getState().layout.activeId).toBe("notes");
+
+    dock.toggleMaximizeGroup("tags");
+    dock.openTool({ id: "fresh", multiple: true }, { groupId: "notes" });
+    expect(dock.getState().layout.maximizedId).toBeNull();
+  });
+
   it("returns false and changes nothing when the tool isn't there", () => {
     const dock = make();
     const before = dock.getState();
@@ -267,4 +291,85 @@ describe("pinned tabs", () => {
     expect(tabs(dock)).toEqual(["main", "terminal"]);
     expect(dock.getState().groups.main.activeTabId).toBe("t1");
   });
+});
+
+it("knows which tabs were restored from saved state, not opened now", () => {
+  const first = make();
+  const saved = first.openTool({ id: "terminal", multiple: true });
+  const again = make();
+  expect(again.wasRestored(saved)).toBe(true);
+  const fresh = again.openTool({ id: "terminal", multiple: true });
+  expect(again.wasRestored(fresh)).toBe(false);
+  // The app's own initial layout is not "restored".
+  localStorage.clear();
+  const initial = createDock({
+    storageKey: "other",
+    initial: stackLayout([{ id: "t1", tool: "terminal" }]),
+  });
+  expect(initial.wasRestored("t1")).toBe(false);
+});
+
+describe("knownTools", () => {
+  const seed = () => {
+    const first = make();
+    const chat = first.openTool({ id: "chat", multiple: true });
+    const old = first.openTool({ id: "retired", multiple: true });
+    const split = first.openTool({ id: "gone", multiple: true });
+    first.splitTab(split, "right");
+    return { chat, old, split };
+  };
+  const open = (known: string[]) =>
+    createDock({ storageKey: "dock", initial: emptyDock("main"), knownTools: known });
+  const allTools = (dock: ReturnType<typeof make>) =>
+    Object.values(dock.getState().groups).flatMap((g) => g.tabs.map((t) => t.tool));
+
+  it("unknown tool tabs are closed; known ones kept", () => {
+    const { chat } = seed();
+    const dock = open(["chat"]);
+    expect(allTools(dock)).toEqual(["chat"]);
+    expect(dock.getState().groups.main.tabs.map((t) => t.id)).toEqual([chat]);
+    expect(groupIds(dock.getState())).toEqual(["main"]);
+  });
+
+  it("saves the pruned dock so stale tabs leave storage", () => {
+    seed();
+    expect(localStorage.getItem("dock")).toMatch(/retired/);
+    open(["chat"]);
+    const stored = localStorage.getItem("dock") ?? "";
+    expect(stored).not.toMatch(/retired|gone/);
+    expect(stored).toMatch(/chat/);
+  });
+
+  it("does not write storage when nothing was pruned", () => {
+    seed();
+    const before = localStorage.getItem("dock");
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    open(["chat", "retired", "gone"]);
+    expect(set).not.toHaveBeenCalled();
+    expect(localStorage.getItem("dock")).toBe(before);
+  });
+
+  it("keeps everything when knownTools is not given", () => {
+    seed();
+    expect(allTools(make())).toHaveLength(3);
+  });
+
+  it("a pruned restored tab is not reported as restored; kept ones are", () => {
+    const { chat, old } = seed();
+    const dock = open(["chat"]);
+    expect(dock.wasRestored(chat)).toBe(true);
+    expect(dock.wasRestored(old)).toBe(false);
+  });
+
+  it("pruneUnknownTools leaves a fully-unknown dock with one empty window", () => {
+    seed();
+    const dock = open([]);
+    expect(allTools(dock)).toEqual([]);
+    expect(groupIds(dock.getState())).toHaveLength(1);
+  });
+});
+
+it("pruneUnknownTools returns the same state when nothing is unknown", () => {
+  const state = stackLayout([{ id: "t1", tool: "chat" }]);
+  expect(pruneUnknownTools(state, ["chat"])).toBe(state);
 });

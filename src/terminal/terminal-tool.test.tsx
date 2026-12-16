@@ -49,11 +49,14 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 function fakeBackend() {
-  const outputs = new Map<string, (d: string) => void>();
+  const outputs = new Map<string, (d: string, start?: number) => void>();
   let exit: (id: string, code: number | null) => void = () => {};
   let next = 0;
   const live = new Set<string>();
-  const backend: TerminalBackend & { emit(id: string, d: string): void; end(id: string): void } = {
+  const backend: TerminalBackend & {
+    emit(id: string, d: string, start?: number): void;
+    end(id: string): void;
+  } = {
     open: vi.fn(async () => {
       const id = `s${++next}`;
       live.add(id);
@@ -64,7 +67,7 @@ function fakeBackend() {
     close: vi.fn(async (id: string) => {
       live.delete(id);
     }),
-    buffer: vi.fn(async (id: string) => (id === "s1" ? "earlier output" : "")),
+    buffer: vi.fn(async (id: string) => ({ data: id === "s1" ? "earlier output" : "" })),
     exists: vi.fn(async (id: string) => live.has(id)),
     onOutput: (id, cb) => {
       outputs.set(id, cb);
@@ -74,7 +77,7 @@ function fakeBackend() {
       exit = cb;
       return () => {};
     },
-    emit: (id, d) => outputs.get(id)?.(d),
+    emit: (id, d, start) => outputs.get(id)?.(d, start),
     end: (id) => exit(id, 0),
   };
   return backend;
@@ -290,4 +293,232 @@ describe("Terminal settings", () => {
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Font" }), "Menlo");
     expect(terms[0].options.fontFamily).toBe(`"Menlo", ui-monospace, monospace`);
   });
+});
+
+describe("restoring and failing to start", () => {
+  function restore(
+    backend: ReturnType<typeof fakeBackend>,
+    data: Record<string, unknown>,
+    options: Partial<Parameters<typeof terminalTool>[0]> = {},
+  ) {
+    localStorage.setItem(
+      "term",
+      JSON.stringify({
+        layout: { root: { type: "pane", id: "main" }, activeId: "main", maximizedId: null },
+        groups: { main: { tabs: [{ id: "t1", tool: "terminal", data }], activeTabId: "t1" } },
+      }),
+    );
+    const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+    render(<Dock dock={dock} tools={[terminalTool({ backend, scope: "app", ...options })]} />);
+    return dock;
+  }
+
+  it("restored command tab with a missing session does not call backend.open until Restart", async () => {
+    const backend = fakeBackend();
+    const dock = restore(backend, { sessionId: "old", command: "rm -rf build && make" });
+    expect(await screen.findByText("Session ended")).toBeInTheDocument();
+    expect(backend.exists).toHaveBeenCalledWith("old", "app");
+    expect(backend.open).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Restart" }));
+    await waitFor(() =>
+      expect(backend.open).toHaveBeenCalledWith({ scope: "app", command: "rm -rf build && make" }),
+    );
+    await waitFor(() =>
+      expect(dock.getState().groups.main.tabs[0].data).toMatchObject({
+        sessionId: "s1",
+        command: "rm -rf build && make",
+      }),
+    );
+    expect(screen.queryByText("Session ended")).not.toBeInTheDocument();
+  });
+
+  it("restored shell tab with a missing session opens a fresh shell", async () => {
+    const backend = fakeBackend();
+    restore(backend, { sessionId: "old" });
+    await waitFor(() => expect(backend.open).toHaveBeenCalledWith({ scope: "app" }));
+    expect(screen.queryByText("Session ended")).not.toBeInTheDocument();
+  });
+
+  it("a restored tab of a fixed-command tool waits for Restart unless it auto-starts", async () => {
+    const backend = fakeBackend();
+    restore(backend, { sessionId: "old" }, { command: "npm run dev" });
+    expect(await screen.findByText("Session ended")).toBeInTheDocument();
+    expect(backend.open).not.toHaveBeenCalled();
+  });
+
+  it("an autoStart service restarts on restore", async () => {
+    const backend = fakeBackend();
+    restore(backend, { sessionId: "old" }, { command: "npm run dev", autoStart: true });
+    await waitFor(() =>
+      expect(backend.open).toHaveBeenCalledWith({ scope: "app", command: "npm run dev" }),
+    );
+  });
+
+  it("open rejection shows the reason and calls onError once", async () => {
+    const backend = fakeBackend();
+    const failure = new Error("No such directory: /gone");
+    backend.open = vi.fn(() => Promise.reject(failure));
+    const onError = vi.fn();
+    const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+    render(
+      <Dock dock={dock} tools={[terminalTool({ backend, scope: "app", cwd: "/gone", onError })]} />,
+    );
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    expect(await screen.findByText("Couldn't start: No such directory: /gone")).toBeInTheDocument();
+    expect(screen.queryByText("Process exited")).not.toBeInTheDocument();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith("Couldn't start the terminal", failure);
+    expect(screen.getByRole("button", { name: "Restart" })).toBeInTheDocument();
+  });
+
+  it("unmounted before rejection calls nothing", async () => {
+    const backend = fakeBackend();
+    let reject: (e: Error) => void = () => {};
+    backend.open = vi.fn(
+      () =>
+        new Promise<{ id: string }>((_, r) => {
+          reject = r;
+        }),
+    );
+    const onError = vi.fn();
+    const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+    const view = render(
+      <Dock dock={dock} tools={[terminalTool({ backend, scope: "app", onError })]} />,
+    );
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    await waitFor(() => expect(backend.open).toHaveBeenCalled());
+    view.unmount();
+    await act(async () => reject(new Error("late")));
+    expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("reattaching", () => {
+  it("output arriving between subscribe and snapshot is written once", async () => {
+    const backend = fakeBackend();
+    let snapshot: (s: { data: string; end?: number }) => void = () => {};
+    backend.buffer = vi.fn(
+      () =>
+        new Promise<{ data: string; end?: number }>((r) => {
+          snapshot = r;
+        }),
+    );
+    const { dock } = setup(backend);
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    await waitFor(() => expect(backend.buffer).toHaveBeenCalled());
+    const term = terms.at(-1);
+    // Live output while the snapshot is being taken: "é" is two bytes.
+    act(() => backend.emit("s1", "é1", 0));
+    act(() => backend.emit("s1", "2", 3));
+    await act(async () => snapshot({ data: "é12", end: 4 }));
+    act(() => backend.emit("s1", "3", 4));
+    expect(term?.writes).toEqual(["é12", "3"]);
+  });
+
+  it("a chunk straddling the snapshot's end writes only the new part", async () => {
+    const backend = fakeBackend();
+    let snapshot: (s: { data: string; end?: number }) => void = () => {};
+    backend.buffer = vi.fn(
+      () =>
+        new Promise<{ data: string; end?: number }>((r) => {
+          snapshot = r;
+        }),
+    );
+    const { dock } = setup(backend);
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    await waitFor(() => expect(backend.buffer).toHaveBeenCalled());
+    act(() => backend.emit("s1", "abcdef", 0));
+    await act(async () => snapshot({ data: "abc", end: 3 }));
+    expect(terms.at(-1)?.writes).toEqual(["abc", "def"]);
+  });
+
+  it("without offsets, held output is written after the snapshot as before", async () => {
+    const backend = fakeBackend();
+    let snapshot: (s: { data: string; end?: number }) => void = () => {};
+    backend.buffer = vi.fn(
+      () =>
+        new Promise<{ data: string; end?: number }>((r) => {
+          snapshot = r;
+        }),
+    );
+    const { dock } = setup(backend);
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true });
+    });
+    await waitFor(() => expect(backend.buffer).toHaveBeenCalled());
+    act(() => backend.emit("s1", "live"));
+    await act(async () => snapshot({ data: "old" }));
+    expect(terms.at(-1)?.writes).toEqual(["old", "live"]);
+  });
+});
+
+describe("restored command tabs never run by themselves", () => {
+  function restoreTab(data: Record<string, unknown>, options = {}) {
+    const backend = fakeBackend();
+    localStorage.setItem(
+      "term",
+      JSON.stringify({
+        layout: { root: { type: "pane", id: "main" }, activeId: "main", maximizedId: null },
+        groups: { main: { tabs: [{ id: "t1", tool: "terminal", data }], activeTabId: "t1" } },
+      }),
+    );
+    const dock = createDock({ storageKey: "term", initial: emptyDock("main") });
+    render(<Dock dock={dock} tools={[terminalTool({ backend, scope: "app", ...options })]} />);
+    return backend;
+  }
+
+  it("a tab saved by 2.0.0 ({command, sessionId}, session gone) waits for Restart", async () => {
+    const backend = restoreTab({ command: "make deploy", sessionId: "old", title: "make deploy" });
+    expect(await screen.findByText("Session ended")).toBeInTheDocument();
+    expect(backend.open).not.toHaveBeenCalled();
+  });
+
+  it("a restored command tab with no session id waits for Restart", async () => {
+    // Its start failed, or the app quit while it was starting.
+    const backend = restoreTab({ command: "make deploy" });
+    expect(await screen.findByText("Session ended")).toBeInTheDocument();
+    expect(backend.open).not.toHaveBeenCalled();
+  });
+
+  it("a restored fixed-command tab with no session waits too, unless autoStart", async () => {
+    const waiting = restoreTab({}, { command: "npm run dev" });
+    expect(await screen.findByText("Session ended")).toBeInTheDocument();
+    expect(waiting.open).not.toHaveBeenCalled();
+  });
+
+  it("a restored autoStart service with no session starts", async () => {
+    const backend = restoreTab({}, { command: "npm run dev", autoStart: true });
+    await waitFor(() =>
+      expect(backend.open).toHaveBeenCalledWith({ scope: "app", command: "npm run dev" }),
+    );
+  });
+
+  it("a new command tab runs at once", async () => {
+    const { dock, backend } = setup();
+    act(() => {
+      dock.openTool({ id: "terminal", multiple: true }, { data: { command: "make" } });
+    });
+    await waitFor(() =>
+      expect(backend.open).toHaveBeenCalledWith({ scope: "app", cwd: "/work", command: "make" }),
+    );
+  });
+});
+
+it("pads the terminal outside the element xterm fits, so the last line clears the edge", async () => {
+  const { container } = setup();
+  await userEvent.click(screen.getByRole("button", { name: "Add tool" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+  await waitFor(() => expect(container.querySelector(".vt-terminal")).not.toBeNull());
+  const host = container.querySelector(".vt-terminal") as HTMLElement;
+  // FitAddon measures the host's full height, padding included.
+  expect(host.className).not.toMatch(/\bp[xyb]?-/);
+  expect(host.parentElement?.className).toMatch(/\bpb-3\b/);
 });

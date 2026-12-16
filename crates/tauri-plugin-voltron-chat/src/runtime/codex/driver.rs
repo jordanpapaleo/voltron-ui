@@ -14,6 +14,44 @@ use std::path::PathBuf;
 /// The saved thread is gone. The supervisor clears the session and replaces
 /// the process, so sending again starts a new thread.
 pub const RESUME_FAILED: &str = "The previous conversation is gone; send again to start a new one.";
+/// Leads the message when resuming failed for another reason (Codex's own
+/// message follows). The session is kept; sending again resumes it on a new
+/// process.
+pub const RESUME_ERROR: &str = "Codex couldn't resume this conversation";
+/// Leads the message when a new thread couldn't start.
+pub const START_ERROR: &str = "Codex couldn't start a conversation";
+
+/// Why a chat's Codex thread couldn't start or resume (see `thread_failure`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadFailure {
+    /// The saved thread is gone: clear the session.
+    Missing,
+    /// Anything else: keep the session, replace the process.
+    Other,
+}
+
+/// Classifies a `RuntimeError` message the driver emitted for a thread that
+/// couldn't start or resume; `None` for any other error.
+pub fn thread_failure(message: &str) -> Option<ThreadFailure> {
+    if message == RESUME_FAILED {
+        Some(ThreadFailure::Missing)
+    } else if message.starts_with(RESUME_ERROR) || message.starts_with(START_ERROR) {
+        Some(ThreadFailure::Other)
+    } else {
+        None
+    }
+}
+
+/// Whether Codex's `thread/resume` error says the thread itself doesn't exist
+/// (as opposed to a transport, auth or server failure).
+fn thread_missing(error: &Value) -> bool {
+    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    message.contains("no rollout found")
+        || (message.contains("not found")
+            && ["thread", "conversation", "rollout"]
+                .iter()
+                .any(|w| message.contains(w)))
+}
 
 /// How a chat's Codex thread is started.
 #[derive(Debug, Clone)]
@@ -221,18 +259,18 @@ impl CodexDriver {
             }
             Pending::Thread => {
                 if let Some(e) = error {
-                    let message = if self.start.resume.is_some() {
-                        RESUME_FAILED.to_string()
-                    } else {
-                        format!(
-                            "Codex couldn't start a conversation: {}",
-                            e["message"].as_str().unwrap_or("unknown error")
-                        )
+                    let detail = e["message"].as_str().unwrap_or("unknown error");
+                    // Only an explicit missing thread forgets the conversation;
+                    // any other failure keeps it and shows Codex's reason.
+                    let message = match self.start.resume {
+                        Some(_) if thread_missing(e) => RESUME_FAILED.to_string(),
+                        Some(_) => format!("{RESUME_ERROR}: {detail}"),
+                        None => format!("{START_ERROR}: {detail}"),
                     };
                     self.failed = Some(message.clone());
                     fed.events.push(ChatEvent::RuntimeError {
-                        // A lost thread is recovered by sending again.
-                        retryable: self.start.resume.is_some(),
+                        // Sending again resumes (or starts) on a new process.
+                        retryable: true,
                         message,
                     });
                     // Every waiting message's turn ends, so the chat isn't stuck.

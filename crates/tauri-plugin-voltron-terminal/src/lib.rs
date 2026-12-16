@@ -8,7 +8,7 @@ pub mod pty;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pty::{OpenSpec, PtyManager, SessionInfo, TermSink};
+use pty::{OpenSpec, PtyManager, SessionInfo, Snapshot, TermSink};
 use serde::Serialize;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, State};
@@ -21,9 +21,12 @@ pub const OUTPUT_EVENT: &str = "voltron-terminal://output";
 pub const EXIT_EVENT: &str = "voltron-terminal://exit";
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Output<'a> {
     id: &'a str,
     data: &'a str,
+    /// Byte offset of `data` in the session's output (see `pty::Snapshot`).
+    start: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -35,8 +38,8 @@ struct Exit<'a> {
 struct Sink<R: Runtime>(AppHandle<R>);
 
 impl<R: Runtime> TermSink for Sink<R> {
-    fn output(&self, id: &str, data: &str) {
-        let _ = self.0.emit(OUTPUT_EVENT, Output { id, data });
+    fn output(&self, id: &str, data: &str, start: u64) {
+        let _ = self.0.emit(OUTPUT_EVENT, Output { id, data, start });
     }
     fn exit(&self, id: &str, code: Option<i32>) {
         let _ = self.0.emit(EXIT_EVENT, Exit { id, code });
@@ -86,7 +89,7 @@ fn list(state: State<'_, Terminals>, scope: String) -> Vec<SessionInfo> {
 }
 
 #[tauri::command(async)]
-fn buffer(state: State<'_, Terminals>, id: String) -> Result<String, String> {
+fn buffer(state: State<'_, Terminals>, id: String) -> Result<Snapshot, String> {
     state.0.buffer(&id)
 }
 

@@ -4,6 +4,7 @@
 Answers initialize / thread/start / thread/resume / turn/start / turn/interrupt.
 FAKE_MODE: replay (replay $FAKE_CODEX_FIXTURE's turn), hang (start a step that
 never ends), crash (exit mid-turn), resume-missing (thread/resume fails),
+resume-error-once (the first thread/resume fails with a transport error),
 slow-start (never answers thread/start), exit-at-once (exits before reading).
 Logs its args to $FAKE_ARGS and every stdin line to $FAKE_STDIN."""
 import json, os, sys
@@ -34,8 +35,12 @@ for line in sys.stdin:
     elif method == "thread/start":
         out({"id": rid, "result": {"thread": {"id": "thread-fake-1"}, "model": "gpt-fake"}})
     elif method == "thread/resume":
+        marker = os.environ["FAKE_STDIN"] + ".resume-failed"
         if mode == "resume-missing":
             out({"id": rid, "error": {"code": -32600, "message": "thread not found"}})
+        elif mode == "resume-error-once" and not os.path.exists(marker):
+            open(marker, "w").close()
+            out({"id": rid, "error": {"code": -32603, "message": "stream disconnected before completion"}})
         else:
             out({"id": rid, "result": {"thread": {"id": params["threadId"]}, "model": "gpt-fake"}})
     elif method == "turn/start":

@@ -30,7 +30,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
 import { chatFixture, stored, userMsg } from "../test/fake-chat-backend";
 import { createChatStore } from "./store";
-import { tauriChatBackend } from "./tauri";
+import { tauriChatBackend, tauriChatClient } from "./tauri";
 import type { Connection, ConnectionDraft } from "./types";
 
 beforeEach(() => {
@@ -310,4 +310,13 @@ describe("app services", () => {
     expect(confirm).toHaveBeenCalledWith("m");
     expect(invoke).not.toHaveBeenCalled();
   });
+});
+
+it("tauriChatClient makes one plugin backend on first use, and resets", () => {
+  const chats = tauriChatClient();
+  const backend = chats.backend();
+  expect(chats.backend()).toBe(backend);
+  expect(chats.store()).toBe(chats.store());
+  chats.reset();
+  expect(chats.backend()).not.toBe(backend);
 });

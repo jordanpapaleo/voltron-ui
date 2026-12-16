@@ -2,7 +2,9 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use tauri_plugin_voltron_chat::events::{Attachment, ChatEvent, StepKind, StepStatus};
 use tauri_plugin_voltron_chat::runtime::claude::launch::AgentMode;
-use tauri_plugin_voltron_chat::runtime::codex::driver::{CodexDriver, CodexStart};
+use tauri_plugin_voltron_chat::runtime::codex::driver::{
+    thread_failure, CodexDriver, CodexStart, ThreadFailure, RESUME_FAILED,
+};
 use tauri_plugin_voltron_chat::runtime::codex::launch::{codex_start, thread_params, turn_params};
 use tauri_plugin_voltron_chat::runtime::{AgentDriver, Fed};
 
@@ -679,4 +681,99 @@ fn ask_and_plan_keep_a_read_only_primary_as_the_working_folder() {
         );
         assert_eq!(s.cwd, PathBuf::from("/a"));
     }
+}
+
+/// A driver resuming `gone`, past the handshake, with one message waiting;
+/// returns the events from Codex answering `thread/resume` with `error`.
+fn resume_answered_with(error: &str) -> (CodexDriver, Vec<ChatEvent>) {
+    let mut d = CodexDriver::new(CodexStart {
+        resume: Some("gone".into()),
+        ..start(AgentMode::Agent)
+    });
+    d.start();
+    d.user_message("hi", &[]).unwrap();
+    d.feed(
+        &server_lines("edit-and-run.jsonl")
+            .into_iter()
+            .find(|l| l.contains("\"userAgent\""))
+            .unwrap(),
+    );
+    let ev = d.feed(&format!(r#"{{"id":2,"error":{error}}}"#)).events;
+    (d, ev)
+}
+
+#[test]
+fn resume_transport_error_keeps_session_id_and_message() {
+    // Not a missing thread: the original diagnostic is shown (retryable), and
+    // the message is not the "conversation is gone" one that clears the session.
+    let (mut d, ev) = resume_answered_with(
+        r#"{"code":-32603,"message":"stream disconnected before completion"}"#,
+    );
+    let ChatEvent::RuntimeError { message, retryable } = &ev[0] else {
+        panic!("{ev:?}");
+    };
+    assert!(*retryable);
+    assert!(
+        message.contains("stream disconnected before completion"),
+        "{message}"
+    );
+    assert_ne!(message, RESUME_FAILED);
+    assert_eq!(thread_failure(message), Some(ThreadFailure::Other));
+    assert!(matches!(ev.last().unwrap(), ChatEvent::TurnFinished { .. }));
+    // This process can't go on (the supervisor replaces it).
+    assert!(d.user_message("again", &[]).is_err());
+}
+
+#[test]
+fn resume_thread_not_found_clears_session() {
+    // Codex's explicit "no such thread" answers are the only ones that mean
+    // the saved conversation is gone.
+    for error in [
+        r#"{"code":-32600,"message":"thread not found: gone"}"#,
+        r#"{"code":-32600,"message":"no rollout found for thread id gone"}"#,
+    ] {
+        let (_, ev) = resume_answered_with(error);
+        assert!(
+            matches!(&ev[0], ChatEvent::RuntimeError { message, retryable: true }
+            if message == RESUME_FAILED),
+            "{error}: {ev:?}"
+        );
+        assert_eq!(thread_failure(RESUME_FAILED), Some(ThreadFailure::Missing));
+    }
+    // Other things "not found" keep the conversation (review M-4).
+    for error in [
+        r#"{"code":-32600,"message":"login session not found"}"#,
+        r#"{"code":-32600,"message":"MCP session not found"}"#,
+        r#"{"code":-32600,"message":"model not found"}"#,
+    ] {
+        let (_, ev) = resume_answered_with(error);
+        assert!(
+            matches!(&ev[0], ChatEvent::RuntimeError { message, .. }
+            if message != RESUME_FAILED),
+            "{error}: {ev:?}"
+        );
+    }
+}
+
+#[test]
+fn a_thread_that_cannot_start_needs_a_new_process() {
+    let mut d = CodexDriver::new(start(AgentMode::Agent));
+    d.start();
+    d.user_message("hi", &[]).unwrap();
+    d.feed(
+        &server_lines("edit-and-run.jsonl")
+            .into_iter()
+            .find(|l| l.contains("\"userAgent\""))
+            .unwrap(),
+    );
+    let ev = d
+        .feed(r#"{"id":2,"error":{"code":-32603,"message":"boom"}}"#)
+        .events;
+    let ChatEvent::RuntimeError { message, retryable } = &ev[0] else {
+        panic!("{ev:?}");
+    };
+    assert_eq!(thread_failure(message), Some(ThreadFailure::Other));
+    // Sending again does retry, on a new process (review M-5).
+    assert!(*retryable);
+    assert_eq!(thread_failure("Codex refused the message"), None);
 }

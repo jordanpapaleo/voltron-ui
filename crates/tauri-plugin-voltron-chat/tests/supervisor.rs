@@ -12,8 +12,8 @@ use common::{alive, manifest, turns, Env};
 use tauri_plugin_voltron_chat::connections::{self, ApiStyle, Connection, ConnectionModel, SignIn};
 use tauri_plugin_voltron_chat::events::{Attachment, ChatEvent, StepStatus};
 use tauri_plugin_voltron_chat::hooks::DefaultHooks;
-use tauri_plugin_voltron_chat::store::ChatStatus;
-use tauri_plugin_voltron_chat::supervisor::{SendOptions, Supervisor};
+use tauri_plugin_voltron_chat::store::{unfinished_turns, ChatStatus};
+use tauri_plugin_voltron_chat::supervisor::{SendOptions, Supervisor, HISTORY_NOT_SAVED};
 
 #[test]
 fn replaying_a_turn_stores_events_and_ends_idle() {
@@ -1359,4 +1359,222 @@ fn a_turn_that_finishes_while_shutting_down_is_stored_once() {
         .collect();
     assert_eq!(ends, vec![false], "{:#?}", env.events());
     assert_eq!(env.status(), ChatStatus::Idle);
+}
+
+// ---- Codex resume errors (V-BUG-7) ----
+
+#[test]
+fn resume_transport_error_keeps_session_id_and_message() {
+    let env = Env::codex("resume-error-once");
+    env.store
+        .set_session(&env.chat.id, Some("old-thread"))
+        .unwrap();
+    env.send("hello");
+    env.sink.wait_for("turn end", |e| turns(e) == 1);
+    env.wait_status(ChatStatus::Error);
+    // The conversation is kept, and the real reason is shown.
+    assert_eq!(
+        env.store
+            .get_chat(&env.chat.id)
+            .unwrap()
+            .runtime_session_id
+            .as_deref(),
+        Some("old-thread")
+    );
+    assert!(env.events().iter().any(|e| matches!(&e.event,
+        ChatEvent::RuntimeError { message, retryable: true }
+        if message.contains("stream disconnected before completion"))));
+    // The failed process is replaced, and the next message resumes the same
+    // conversation (no new thread).
+    env.send("hello again");
+    env.sink.wait_for("second turn", |e| turns(e) == 2);
+    env.wait_status(ChatStatus::Idle);
+    assert_eq!(env.file("args.log").lines().count(), 2, "no fresh process");
+    let stdin = env.file("stdin.log");
+    assert_eq!(stdin.matches("\"thread/start\"").count(), 0, "{stdin}");
+    let resumes = stdin
+        .lines()
+        .filter(|l| l.contains("\"thread/resume\"") && l.contains("\"old-thread\""))
+        .count();
+    assert_eq!(resumes, 2, "{stdin}");
+}
+
+#[test]
+fn resume_thread_not_found_clears_session() {
+    let env = Env::codex("resume-missing");
+    env.store
+        .set_session(&env.chat.id, Some("old-thread"))
+        .unwrap();
+    env.send("hello");
+    env.sink.wait_for("turn end", |e| turns(e) == 1);
+    assert_eq!(
+        env.store.get_chat(&env.chat.id).unwrap().runtime_session_id,
+        None
+    );
+    assert!(env.events().iter().any(|e| matches!(&e.event,
+        ChatEvent::RuntimeError { message, .. }
+        if message == tauri_plugin_voltron_chat::runtime::codex::driver::RESUME_FAILED)));
+}
+
+// ---- Shutdown with a queued follow-up (V-BUG-9) ----
+
+#[test]
+fn shutdown_with_queued_followup_records_two_stopped_turns_and_replay_is_idle() {
+    for codex in [false, true] {
+        let env = if codex {
+            Env::codex("hang")
+        } else {
+            Env::new("hang", "simple_read.jsonl")
+        };
+        env.send("first");
+        env.wait_step();
+        env.send("second");
+        env.sink.wait_for("queued message", |e| {
+            e.iter().any(|(_, x)| {
+                matches!(&x.event, ChatEvent::UserMessage { text, .. } if text == "second")
+            })
+        });
+        env.sup.shutdown_all();
+        let events = env.events();
+        let stopped = events
+            .iter()
+            .filter(|e| matches!(e.event, ChatEvent::TurnFinished { stopped: true, .. }))
+            .count();
+        assert_eq!(stopped, 2, "codex={codex}: {events:#?}");
+        assert_eq!(env.status(), ChatStatus::Idle);
+        // Replaying the log leaves nothing running.
+        assert_eq!(unfinished_turns(&events), 0, "codex={codex}");
+        assert_eq!(env.store.reset_running_chats().unwrap(), 0);
+    }
+}
+
+// ---- A store that can't save (V-MINOR-2) ----
+
+#[test]
+fn append_failure_still_delivers_runtime_error_live_and_logs() {
+    let env = Env::new("replay", "simple_read.jsonl");
+    // Every write to the chat's log now fails, as on a full disk.
+    rusqlite::Connection::open(env.dir.path().join("chats.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON chat_events
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+        )
+        .unwrap();
+    // No claude: the send fails with an inline error.
+    let sup = env.supervisor().with_path_env(String::new());
+    sup.send(&env.chat.id, "hello", vec![], SendOptions::default())
+        .unwrap();
+    assert!(env.events().is_empty(), "nothing could be stored");
+    let live: Vec<_> = env
+        .sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, e)| e.clone())
+        .collect();
+    // Shown live only (seq 0: never stored, no durable seq).
+    assert!(live.iter().all(|e| e.seq == 0), "{live:#?}");
+    // The error that explains the failure still reaches the UI, unchanged...
+    assert!(
+        live.iter().any(|e| matches!(&e.event,
+        ChatEvent::RuntimeError { message, .. } if message.starts_with("Claude Code isn't installed")
+            && !message.contains(HISTORY_NOT_SAVED))),
+        "{live:#?}"
+    );
+    assert!(live
+        .iter()
+        .any(|e| matches!(&e.event, ChatEvent::UserMessage { text, .. } if text == "hello")));
+    assert!(live
+        .iter()
+        .any(|e| matches!(e.event, ChatEvent::TurnFinished { .. })));
+    // ...and so does the fact that history isn't being saved.
+    assert!(
+        live.iter().any(|e| matches!(&e.event,
+        ChatEvent::RuntimeError { message, retryable: false }
+        if message.starts_with(HISTORY_NOT_SAVED))),
+        "{live:#?}"
+    );
+    // The store error is reported to the app.
+    let unsaved = env.hooks.unsaved.lock().unwrap().clone();
+    assert!(!unsaved.is_empty());
+    assert!(unsaved
+        .iter()
+        .all(|(chat, e)| *chat == env.chat.id && e.contains("disk is full")));
+}
+
+// ---- A crash with a queued follow-up (V-BUG-9) ----
+
+#[test]
+fn crash_with_queued_followup_closes_every_turn() {
+    for codex in [false, true] {
+        let env = if codex {
+            Env::codex("hang")
+        } else {
+            Env::new("hang", "simple_read.jsonl")
+        };
+        env.send("first");
+        env.wait_step();
+        env.send("second");
+        env.sink.wait_for("queued message", |e| {
+            e.iter().any(|(_, x)| {
+                matches!(&x.event, ChatEvent::UserMessage { text, .. } if text == "second")
+            })
+        });
+        // The agent dies on its own (not closed by the app).
+        let pid = env.sup.child_pids()[0];
+        std::process::Command::new("/bin/kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .unwrap();
+        env.sink.wait_for("both turns end", |e| turns(e) == 2);
+        env.wait_status(ChatStatus::Error);
+        let events = env.events();
+        assert_eq!(unfinished_turns(&events), 0, "codex={codex}: {events:#?}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(turns(&env.sink.events.lock().unwrap()), 2, "codex={codex}");
+    }
+}
+
+#[test]
+fn the_unsaved_history_notice_shows_once_per_failure_streak() {
+    // Review M-11: one notice while saving keeps failing, again after a save
+    // succeeded and saving fails anew.
+    let env = Env::new("replay", "simple_read.jsonl");
+    let db = rusqlite::Connection::open(env.dir.path().join("chats.sqlite")).unwrap();
+    let fail = || {
+        db.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON chat_events
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+        )
+        .unwrap()
+    };
+    let notices = || {
+        env.sink
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, e)| {
+                matches!(&e.event,
+                ChatEvent::RuntimeError { message, .. } if message.starts_with(HISTORY_NOT_SAVED))
+            })
+            .count()
+    };
+    let sup = env.supervisor().with_path_env(String::new());
+    let send = || {
+        sup.send(&env.chat.id, "hello", vec![], SendOptions::default())
+            .unwrap()
+    };
+    fail();
+    send();
+    send();
+    assert_eq!(notices(), 1);
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    send();
+    assert_eq!(notices(), 1);
+    fail();
+    send();
+    assert_eq!(notices(), 2);
 }

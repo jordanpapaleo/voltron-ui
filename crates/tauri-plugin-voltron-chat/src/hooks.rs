@@ -63,6 +63,13 @@ pub trait ChatHooks: Send + Sync {
     fn builtin_connections(&self) -> Vec<Connection> {
         Vec::new()
     }
+
+    /// The chat store couldn't save one of the chat's events (the disk is
+    /// full, the database is locked): it was shown live but won't be in the
+    /// chat's history. Logs to stderr unless the app reports it its own way.
+    fn history_not_saved(&self, chat_id: &str, error: &str) {
+        eprintln!("voltron-chat: couldn't save an event of chat {chat_id}: {error}");
+    }
 }
 
 /// No extras: each chat runs in its own folders.

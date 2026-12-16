@@ -10,7 +10,7 @@ links = "tauri-plugin-voltron-chat"
 [dependencies]
 tauri = { version = "2" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 ulid = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -18,8 +18,16 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 imagesize = "0.13"
-keyring = { version = "3", features = ["apple-native"] }
 voltron-env = { path = "../voltron-env" }
+
+# Connection keys: the login Keychain on macOS, the Secret Service (GNOME
+# Keyring, KWallet) on Linux. Never keyring's in-memory mock, which would lose
+# every key on quit.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

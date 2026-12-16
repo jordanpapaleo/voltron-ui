@@ -1,13 +1,12 @@
 // Usage: a chat's context window and token/cost totals, and Compact.
 // Ported from Forge's Usage tab.
 import { useEffect, useMemo, useRef } from "react";
+import type { ErrorReporter } from "../common/types";
 import { resolveChoice, toSendOptions } from "./models";
 import { type ChatStore, useChat } from "./store";
 import type { Turn } from "./turns";
 import type { SendOptions } from "./types";
 import { contextPercent, formatCost, formatTokens, summarizeUsage } from "./usage";
-
-type ErrorReporter = (message: string, error?: unknown) => void;
 
 export interface UsageViewProps {
   store: ChatStore;

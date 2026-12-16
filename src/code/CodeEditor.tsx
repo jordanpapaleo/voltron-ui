@@ -105,6 +105,7 @@ export function CodeEditor({ initial, path, readOnly = false, onChange, label }:
   changed.current = onChange;
 
   const crlf = initial.includes("\r\n");
+  // Matches each line feed: "a\nb" becomes "a\r\nb"; text with no "\n" ("a b") is untouched.
   const withEol = (text: string) => (crlf ? text.replace(/\n/g, "\r\n") : text);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: one editor per mount (keyed by file)

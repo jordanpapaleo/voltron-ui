@@ -634,6 +634,23 @@ describe("MarkdownEditor — review fixes", () => {
   });
 });
 
+describe("MarkdownEditor — locking hides code-block controls", () => {
+  it("flipping readOnly at runtime hides the language button (hidden, not disabled)", async () => {
+    const value = "```js\nconst x = 1;\n```\n";
+    const { rerender } = render(
+      <MarkdownEditor value={value} onChange={vi.fn()} mode="rendered" />,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "js" })).toBeInTheDocument());
+
+    rerender(<MarkdownEditor value={value} onChange={vi.fn()} mode="rendered" readOnly />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "js" })).toBeNull());
+    expect(screen.getByText("js")).toBeInTheDocument();
+
+    rerender(<MarkdownEditor value={value} onChange={vi.fn()} mode="rendered" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "js" })).toBeInTheDocument());
+  });
+});
+
 describe("MarkdownEditor — find and replace", () => {
   it("counts matches in rendered mode and replaces them", () => {
     const onClose = vi.fn();
@@ -648,6 +665,124 @@ describe("MarkdownEditor — find and replace", () => {
     expect(onChange).toHaveBeenLastCalledWith("dog and dog");
     fireEvent.keyDown(screen.getByPlaceholderText("Find"), { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  const findOpen = {
+    open: true,
+    expanded: true,
+    allowReplace: true,
+    onExpand: vi.fn(),
+    onClose: vi.fn(),
+  };
+
+  it("source replace after inserting text before a match replaces the shifted match, not the old offsets", () => {
+    const { onChange } = setup({ value: "cat and cat", mode: "source", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), {
+      target: { value: "new cat and cat" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "dog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+
+    expect(onChange).toHaveBeenLastCalledWith("new dog and cat");
+  });
+
+  it("source matches follow an edit that removes a match, and the active index is clamped", () => {
+    const { onChange } = setup({ value: "cat and cat", mode: "source", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), {
+      target: { value: "cat and dog" },
+    });
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "cow" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(onChange).toHaveBeenLastCalledWith("cow and dog");
+  });
+
+  it("source matches follow a load", () => {
+    const { handle } = setup({ value: "cat and cat", mode: "source", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+    act(() => handle().setMarkdown("one cat"));
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+  });
+
+  it("source Replace All uses the current text, not cached offsets", () => {
+    const { onChange } = setup({ value: "cat and cat", mode: "source", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), {
+      target: { value: "a cat, cat and cat" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "dog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace All" }));
+    expect(onChange).toHaveBeenLastCalledWith("a dog, dog and dog");
+  });
+
+  it("rich replace skips a mapped range whose text no longer matches", () => {
+    const { handle, onChange } = setup({ value: "cat and cat", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+    // Turn the first match into "cut": its mapped range still spans those 3 characters.
+    const editor = handle().editor;
+    if (!editor) throw new Error("no editor");
+    act(() => {
+      editor.view.dispatch(editor.state.tr.insertText("u", 2, 3));
+    });
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "dog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(onChange).toHaveBeenLastCalledWith("cut and dog");
+  });
+
+  it("rich matches pick up text typed after the search", () => {
+    const { handle } = setup({ value: "cat and dog", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
+    const editor = handle().editor;
+    if (!editor) throw new Error("no editor");
+    act(() => {
+      editor.view.dispatch(editor.state.tr.insertText(" cat", editor.state.doc.content.size - 1));
+    });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  });
+
+  it("source: a new match before the active one keeps the same occurrence active", () => {
+    const { onChange } = setup({ value: "cat and cat", mode: "source", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), {
+      target: { value: "cat cat and cat" },
+    });
+    expect(screen.getByText("3 of 3")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "dog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(onChange).toHaveBeenLastCalledWith("cat cat and dog");
+  });
+
+  it("rich: a new match before the active one keeps the same occurrence active", () => {
+    const { handle, onChange } = setup({ value: "cat and cat", find: findOpen });
+    fireEvent.change(screen.getByPlaceholderText("Find"), { target: { value: "cat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    const editor = handle().editor;
+    if (!editor) throw new Error("no editor");
+    act(() => {
+      editor.view.dispatch(editor.state.tr.insertText("cat ", 1));
+    });
+    expect(screen.getByText("3 of 3")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Replace"), { target: { value: "dog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(onChange).toHaveBeenLastCalledWith("cat cat and dog");
   });
 
   it("finds in source mode and hides Replace while read-only", () => {

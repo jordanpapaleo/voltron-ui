@@ -109,6 +109,8 @@ pub struct TestHooks {
     pub deleted: Mutex<Vec<String>>,
     /// The app's built-in connections.
     pub builtins: Mutex<Vec<Connection>>,
+    /// `(chat id, error)` for each event the store couldn't save.
+    pub unsaved: Mutex<Vec<(String, String)>>,
 }
 
 impl ChatHooks for TestHooks {
@@ -123,6 +125,12 @@ impl ChatHooks for TestHooks {
     }
     fn builtin_connections(&self) -> Vec<Connection> {
         self.builtins.lock().unwrap().clone()
+    }
+    fn history_not_saved(&self, chat_id: &str, error: &str) {
+        self.unsaved
+            .lock()
+            .unwrap()
+            .push((chat_id.into(), error.into()));
     }
 }
 

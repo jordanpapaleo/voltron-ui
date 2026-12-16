@@ -34,10 +34,11 @@ use crate::events::{Attachment, ChatEvent};
 use crate::hooks::{ChatContext, ChatHooks};
 use crate::runtime::claude::driver::ClaudeDriver;
 use crate::runtime::claude::launch::{self, AgentMode, LaunchSpec, SessionMode};
-use crate::runtime::codex::driver::{CodexDriver, RESUME_FAILED};
+use crate::runtime::codex::driver::{thread_failure, CodexDriver, ThreadFailure};
 use crate::runtime::AgentDriver;
 use crate::secrets::{MemorySecrets, Secrets};
 use crate::store::{Chat, ChatStatus, ChatStore, StoredEvent};
+use voltron_env::signal_group;
 
 pub use crate::access::{AccessReply, AccessRequest};
 
@@ -53,6 +54,9 @@ const CLAUDE_SESSION_MISSING: &str = "No conversation found";
 pub const SESSION_GONE: &str =
     "This chat's earlier session couldn't be found, so your next message starts a new session.";
 pub const FOLDER_MISSING: &str = "That folder doesn't exist";
+/// Leads the live-only error shown when the chat store couldn't save events
+/// (the store's error follows).
+pub const HISTORY_NOT_SAVED: &str = "Couldn't save chat history";
 /// Why a waiting access request was denied without the user.
 const ACCESS_TURN_ENDED: &str = "The turn ended before the user answered.";
 const ACCESS_STOPPED: &str = "The user stopped the turn before answering.";
@@ -177,14 +181,6 @@ impl Proc {
     }
 }
 
-fn signal_group(pgid: u32, signal: &str) {
-    let _ = Command::new("/bin/kill")
-        .args([format!("-{signal}"), format!("-{pgid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 struct Inner {
     store: Arc<ChatStore>,
     sink: Arc<dyn Sink>,
@@ -206,6 +202,9 @@ struct Inner {
     listener: Mutex<Option<Listener>>,
     /// Access requests waiting for the user, by request id.
     waiting: Mutex<HashMap<String, Waiting>>,
+    /// Chats whose last attempt to save an event failed (their "couldn't
+    /// save chat history" notice is out).
+    unsaved: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Drop for Inner {
@@ -242,6 +241,7 @@ impl Supervisor {
                 mcp_command: None,
                 listener: Mutex::new(None),
                 waiting: Mutex::new(HashMap::new()),
+                unsaved: Mutex::new(std::collections::HashSet::new()),
             }),
         }
     }
@@ -544,14 +544,19 @@ impl Supervisor {
                     while !p.reader_done.load(Ordering::SeqCst) && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
-                    p.busy()
+                    // Every turn still outstanding: the running one and
+                    // follow-ups queued behind it (steered ones are counted
+                    // off already).
+                    p.pending.load(Ordering::SeqCst)
                 });
                 (id, h)
             })
             .collect();
         for (id, h) in handles {
-            if h.join().unwrap_or(false) {
-                self.inner.record(&id, vec![stopped_turn()]);
+            let outstanding = h.join().unwrap_or(0);
+            if outstanding > 0 {
+                self.inner
+                    .record(&id, (0..outstanding).map(|_| stopped_turn()).collect());
                 self.inner.set_status(&id, ChatStatus::Idle);
             }
         }
@@ -627,8 +632,13 @@ impl Supervisor {
     /// and this blocks until `respond_access` (or shutdown) answers.
     pub fn request_access(&self, chat_id: &str, path: &str, reason: &str) -> AccessReply {
         let inner = &self.inner;
-        let path = match access::resolve(path) {
-            Ok(p) => p,
+        // The card shows, and Allow grants, the real folder: a symlink can't
+        // dress up a larger folder as a harmless-looking one.
+        let access::Resolved {
+            requested,
+            canonical: path,
+        } = match access::resolve(path) {
+            Ok(r) => r,
             Err(e) => return AccessReply::no(e),
         };
         let Ok(chat) = inner.store.get_chat(chat_id) else {
@@ -648,26 +658,27 @@ impl Supervisor {
         let request = AccessRequest {
             id: ulid::Ulid::new().to_string(),
             exists: path.is_dir(),
+            requested,
+            changed_from: None,
             path,
             reason: reason.trim().to_string(),
         };
         let (tx, rx) = mpsc::channel();
-        inner.waiting.lock().unwrap().insert(
-            request.id.clone(),
-            Waiting {
-                chat_id: chat_id.to_string(),
-                request: request.clone(),
-                reply: tx,
-            },
-        );
-        inner.sink.access(chat_id, &request);
+        inner.post_request(Waiting {
+            chat_id: chat_id.to_string(),
+            request,
+            reply: tx,
+        });
         rx.recv()
             .unwrap_or_else(|_| AccessReply::no("The app closed before the user answered."))
     }
 
     /// The user's answer to an access request. Allowing adds the folder to
     /// the chat (and relaunches an idle process with it); a folder that
-    /// doesn't exist can't be allowed, and the request stays open.
+    /// doesn't exist can't be allowed, and the request stays open. Allowing
+    /// checks the folder again: when the name now leads somewhere else (a
+    /// symlink changed), nothing is granted and the card is replaced by one
+    /// for the new target.
     pub fn respond_access(
         &self,
         chat_id: &str,
@@ -689,6 +700,29 @@ impl Supervisor {
             waiting.remove(request_id).expect("checked above")
         };
         let path = w.request.path.clone();
+        if allow {
+            let now = access::locate(&w.request.requested).canonical;
+            if now != path {
+                let message = format!(
+                    "{} changed since it was asked for: it now leads to {}. Nothing was \
+                     granted; check the new request.",
+                    w.request.requested.display(),
+                    now.display()
+                );
+                inner.sink.access_resolved(&w.chat_id, request_id);
+                inner.post_request(Waiting {
+                    request: AccessRequest {
+                        id: ulid::Ulid::new().to_string(),
+                        exists: now.is_dir(),
+                        path: now,
+                        changed_from: Some(path),
+                        ..w.request
+                    },
+                    ..w
+                });
+                return Err(message);
+            }
+        }
         let reply = if allow {
             let added = inner
                 .store
@@ -1166,7 +1200,20 @@ impl Inner {
         } else {
             format!("{} exited with {code}: {tail}", proc.label)
         };
-        let events = proc.driver.lock().unwrap().finish_abnormally(&reason);
+        let mut events = proc.driver.lock().unwrap().finish_abnormally(&reason);
+        // Every outstanding turn ends, queued follow-ups too (a driver
+        // closes only the turns it knows about).
+        let outstanding = proc.pending.load(Ordering::SeqCst);
+        let closed = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    ChatEvent::TurnFinished { .. } | ChatEvent::MessageSteered
+                )
+            })
+            .count();
+        events.extend((closed..outstanding).map(|_| empty_turn_end(false)));
         proc.pending.store(0, Ordering::SeqCst);
         self.handle(chat_id, proc, events);
         self.set_status(chat_id, ChatStatus::Error);
@@ -1182,10 +1229,14 @@ impl Inner {
                 } if !runtime_session_id.is_empty() => {
                     let _ = self.store.set_session(chat_id, Some(runtime_session_id));
                 }
-                // Codex no longer has the saved thread: forget it, and replace
-                // this process (it can't start a thread now) on the next send.
-                ChatEvent::RuntimeError { message, .. } if message == RESUME_FAILED => {
-                    let _ = self.store.set_session(chat_id, None);
+                // Codex couldn't start or resume its thread: this process can't
+                // go on, so the next send replaces it. Only a thread Codex
+                // says is gone is forgotten; otherwise the next process
+                // resumes the same conversation.
+                ChatEvent::RuntimeError { message, .. } if thread_failure(message).is_some() => {
+                    if thread_failure(message) == Some(ThreadFailure::Missing) {
+                        let _ = self.store.set_session(chat_id, None);
+                    }
                     proc.stale.store(true, Ordering::SeqCst);
                     errored = true;
                 }
@@ -1252,6 +1303,13 @@ impl Inner {
         ctx
     }
 
+    /// Holds a request for the user's answer and shows its card.
+    fn post_request(&self, w: Waiting) {
+        let (chat_id, request) = (w.chat_id.clone(), w.request.clone());
+        self.waiting.lock().unwrap().insert(request.id.clone(), w);
+        self.sink.access(&chat_id, &request);
+    }
+
     /// Answers (and forgets) the waiting access requests `which` picks, as
     /// denied with `why`.
     fn answer_waiting(&self, which: impl Fn(&Waiting) -> bool, why: &str) {
@@ -1275,27 +1333,48 @@ impl Inner {
     }
 
     /// Stores non-delta events (in order) and passes every event to the sink.
-    /// Deltas are delivered with seq 0: shown live, never stored.
+    /// Deltas are delivered with seq 0: shown live, never stored. An event
+    /// the store can't save is still shown live (seq 0, no durable seq) and
+    /// the app's hooks hear the store error. A live-only notice that history
+    /// isn't being saved goes out once per failure streak: again only after
+    /// a save has succeeded. (The UI adds the notice beside a turn's own
+    /// error rather than replacing it.)
     fn record(&self, chat_id: &str, events: Vec<ChatEvent>) {
         for event in events {
-            let stored = if event.is_delta() {
-                StoredEvent {
-                    seq: 0,
-                    at: String::new(),
-                    event,
-                }
+            let seq = if event.is_delta() {
+                0
             } else {
                 match self
                     .store
                     .append_events(chat_id, std::slice::from_ref(&event))
                 {
-                    Ok(seq) => StoredEvent {
-                        seq,
-                        at: String::new(),
-                        event,
-                    },
-                    Err(_) => continue,
+                    Ok(seq) => {
+                        self.unsaved.lock().unwrap().remove(chat_id);
+                        seq
+                    }
+                    Err(e) => {
+                        let first = self.unsaved.lock().unwrap().insert(chat_id.to_string());
+                        if first {
+                            let e = e.to_string();
+                            self.hooks.history_not_saved(chat_id, &e);
+                            let notice = StoredEvent {
+                                seq: 0,
+                                at: String::new(),
+                                event: ChatEvent::RuntimeError {
+                                    message: format!("{HISTORY_NOT_SAVED}: {e}"),
+                                    retryable: false,
+                                },
+                            };
+                            self.sink.event(chat_id, &notice);
+                        }
+                        0
+                    }
                 }
+            };
+            let stored = StoredEvent {
+                seq,
+                at: String::new(),
+                event,
             };
             self.sink.event(chat_id, &stored);
         }

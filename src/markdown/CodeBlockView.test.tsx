@@ -33,10 +33,11 @@ const DOC = [
 
 let editorRef: Editor | null = null;
 
-function Harness({ content }: { content: string }) {
+function Harness({ content, editable = true }: { content: string; editable?: boolean }) {
   const editor = useEditor({
     extensions: [...markdownExtensions(richCodeBlock()), MermaidSourceExtension],
     content,
+    editable,
   });
   editorRef = editor;
   return <EditorContent editor={editor} />;
@@ -51,8 +52,8 @@ async function settle() {
   }
 }
 
-async function mount(content = DOC) {
-  const result = render(<Harness content={content} />);
+async function mount(content = DOC, editable = true) {
+  const result = render(<Harness content={content} editable={editable} />);
   await settle();
   return result;
 }
@@ -139,4 +140,82 @@ describe("CodeBlockView", () => {
     if (!editorRef) throw new Error("editor not mounted");
     expect(getEditorMarkdown(editorRef)).toBe(DOC);
   });
+
+  it("read-only code block renders no language button", async () => {
+    const { container } = await mount("```js\nconst x = 1;\n```", false);
+    expect(container.querySelector(".vt-md-code-block")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "js" })).toBeNull();
+    expect(container.querySelector(".vt-md-code-lang-btn")).toBeNull();
+  });
+
+  it("read-only code block shows its language as plain text", async () => {
+    const { container } = await mount("```js\nconst x = 1;\n```", false);
+    const label = container.querySelector(".vt-md-code-lang-label");
+    expect(label?.textContent).toBe("js");
+    expect(label?.tagName).toBe("SPAN");
+  });
+
+  it("read-only code block without a language shows no label", async () => {
+    const { container } = await mount("```\nplain\n```", false);
+    expect(container.querySelector(".vt-md-code-lang-label")).toBeNull();
+  });
+
+  it("an editable code block still changes its language through the picker", async () => {
+    await mount("```js\nconst x = 1;\n```");
+    act(() => screen.getByRole("button", { name: "js" }).click());
+    const input = screen.getByPlaceholderText("language");
+    act(() => {
+      fireEvent.change(input, { target: { value: "rust" } });
+    });
+    act(() => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(languages()).toEqual(["rust"]);
+  });
+
+  it("locking the editor while the picker is open makes commit a no-op", async () => {
+    await mount("```js\nconst x = 1;\n```");
+    act(() => screen.getByRole("button", { name: "js" }).click());
+    const input = screen.getByPlaceholderText("language");
+    act(() => {
+      fireEvent.change(input, { target: { value: "python" } });
+    });
+
+    act(() => editorRef?.setEditable(false));
+    act(() => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(languages()).toEqual(["js"]);
+
+    // Blur commits too; it must be a no-op as well.
+    act(() => {
+      fireEvent.blur(input);
+    });
+    expect(languages()).toEqual(["js"]);
+  });
+
+  it("locking the editor makes picking a suggestion a no-op", async () => {
+    await mount("```js\nconst x = 1;\n```");
+    act(() => screen.getByRole("button", { name: "js" }).click());
+    const input = screen.getByPlaceholderText("language");
+    act(() => {
+      fireEvent.change(input, { target: { value: "py" } });
+    });
+    act(() => editorRef?.setEditable(false));
+    const option = document.querySelector(".vt-md-code-lang-option");
+    if (option) {
+      act(() => {
+        fireEvent.mouseDown(option);
+      });
+    }
+    expect(languages()).toEqual(["js"]);
+  });
 });
+
+function languages(): Array<string | null> {
+  const found: Array<string | null> = [];
+  editorRef?.state.doc.descendants((node) => {
+    if (node.type.name === "codeBlock") found.push(node.attrs.language as string | null);
+  });
+  return found;
+}

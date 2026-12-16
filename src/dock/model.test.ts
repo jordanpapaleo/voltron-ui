@@ -76,6 +76,40 @@ describe("activateTab / closeTab", () => {
     expect(activateTab(s, "nope")).toBe(s);
   });
 
+  it("activateTab in a non-maximized group clears another group's maximize", () => {
+    // g1: a, b (b active); g2: c, maximized.
+    let s = splitTab(three(), "c", "right", "g2");
+    s = activateTab(s, "b");
+    s = { ...s, layout: { ...s.layout, activeId: "g2", maximizedId: "g2" } };
+    const next = activateTab(s, "a");
+    expect(next.layout.maximizedId).toBeNull();
+    expect(next.layout.activeId).toBe("g1");
+    expect(next.groups.g1.activeTabId).toBe("a");
+  });
+
+  it("activateTab clears another group's maximize even when the tab is already active", () => {
+    let s = splitTab(three(), "c", "right", "g2");
+    s = activateTab(s, "b"); // g1 active, b active in it
+    s = { ...s, layout: { ...s.layout, maximizedId: "g2" } };
+    const next = activateTab(s, "b");
+    expect(next.layout.maximizedId).toBeNull();
+  });
+
+  it("activateTab keeps the maximize of its own group", () => {
+    let s = splitTab(three(), "c", "right", "g2");
+    s = { ...s, layout: { ...s.layout, maximizedId: "g2" } };
+    expect(activateTab(s, "c").layout.maximizedId).toBe("g2");
+  });
+
+  it("openTab into a group other than the maximized one clears the maximize", () => {
+    let s = splitTab(three(), "c", "right", "g2");
+    s = { ...s, layout: { ...s.layout, maximizedId: "g2" } };
+    const next = openTab(s, tab("d"), "g1");
+    expect(next.layout.maximizedId).toBeNull();
+    expect(next.layout.activeId).toBe("g1");
+    expect(openTab(s, tab("e"), "g2").layout.maximizedId).toBe("g2");
+  });
+
   it("closing the active tab activates its neighbour", () => {
     let s = closeTab(three(), "c");
     expect(s.groups.g1.activeTabId).toBe("b");

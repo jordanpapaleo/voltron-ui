@@ -111,6 +111,73 @@ it("events that arrive while loading are applied once", async () => {
   expect(store.getState().chats.c8.turns[0].text).toBe("two\n\nthree");
 });
 
+describe("opening a chat while it streams", () => {
+  const delta = (text: string) => stored(0, { type: "textDelta", text });
+  const thinking = (text: string) => stored(0, { type: "thinkingDelta", text });
+
+  function slowHistory(chatId: string) {
+    let release: (v: ReturnType<typeof msg>[]) => void = () => {};
+    backend.handle(
+      "chatEvents",
+      () =>
+        new Promise((r) => {
+          release = r;
+        }),
+    );
+    const opening = store.load(chatId);
+    return { opening, release: (events: ReturnType<typeof msg>[]) => release(events) };
+  }
+
+  it("textDone in history plus a buffered delta of the same text renders once", async () => {
+    const { opening, release } = slowHistory("c8");
+    backend.emit("c8", delta("hel"));
+    backend.emit("c8", delta("lo"));
+    // History already holds the finished text; its live textDone hasn't come yet.
+    release([userMsg("hi", 1), msg(2, "hello")]);
+    await opening;
+    const turn = store.getState().chats.c8.turns[0];
+    expect([turn.text, turn.liveText]).toEqual(["hello", ""]);
+  });
+
+  it("deltas buffered before a finalizer already in history are dropped", async () => {
+    const { opening, release } = slowHistory("c8");
+    backend.emit("c8", delta("hello"));
+    backend.emit("c8", msg(2, "hello"));
+    backend.emit("c8", delta("next"));
+    release([userMsg("hi", 1), msg(2, "hello")]);
+    await opening;
+    const turn = store.getState().chats.c8.turns[0];
+    expect([turn.text, turn.liveText]).toEqual(["hello", "next"]);
+  });
+
+  it("a partial delta of finalized text clears when its duplicate textDone arrives", async () => {
+    const { opening, release } = slowHistory("c8");
+    backend.emit("c8", delta("hel"));
+    release([userMsg("hi", 1), msg(2, "hello")]);
+    await opening;
+    backend.emit("c8", msg(2, "hello"));
+    const turn = store.getState().chats.c8.turns[0];
+    expect([turn.text, turn.liveText]).toEqual(["hello", ""]);
+  });
+
+  it("thinking finalized in history is not replayed from buffered deltas", async () => {
+    const { opening, release } = slowHistory("c8");
+    backend.emit("c8", thinking("hmm"));
+    release([userMsg("hi", 1), stored(2, { type: "thinkingDone", text: "hmm", durationMs: 1000 })]);
+    await opening;
+    expect(store.getState().chats.c8.turns[0].liveThinking).toBe("");
+  });
+
+  it("deltas of a new segment after the finalized one still stream", async () => {
+    const { opening, release } = slowHistory("c8");
+    backend.emit("c8", delta("more"));
+    release([userMsg("hi", 1), msg(2, "hello")]);
+    await opening;
+    const turn = store.getState().chats.c8.turns[0];
+    expect([turn.text, turn.liveText]).toEqual(["hello", "more"]);
+  });
+});
+
 it("a failed load can be retried", async () => {
   backend.handle("chatEvents", () => Promise.reject(new Error("db locked")));
   await expect(store.load("c1")).rejects.toThrow("db locked");
@@ -204,6 +271,26 @@ describe("access requests", () => {
     backend.emit("c1", turnDone(1));
     expect(store.getState().chats.c1.access).toEqual([]);
     expect(store.getState().chats.c8.access.map((r) => r.id)).toEqual(["r8"]);
+  });
+
+  it("access resolved during load stays absent", async () => {
+    let release: (v: (typeof request)[]) => void = () => {};
+    backend.handle(
+      "chatPendingAccess",
+      () =>
+        new Promise((r) => {
+          release = r;
+        }),
+    );
+    const opening = store.load("c1");
+    backend.emitAccessResolved("c1", "r1");
+    // The snapshot was taken before the request was resolved.
+    release([request, { ...request, id: "r2" }]);
+    await opening;
+    expect(store.getState().chats.c1.access.map((r) => r.id)).toEqual(["r2"]);
+    // A later request with a new id still shows.
+    backend.emitAccess("c1", { ...request, id: "r3" });
+    expect(store.getState().chats.c1.access.map((r) => r.id)).toEqual(["r2", "r3"]);
   });
 
   it("a request the engine reports resolved loses its card", async () => {

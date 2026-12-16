@@ -29,12 +29,12 @@ it("opens sessions through the plugin", async () => {
 });
 
 it("passes writes, resizes, closes and buffer reads to the plugin", async () => {
-  invoke.mockResolvedValue("buf");
+  invoke.mockResolvedValue({ data: "buf", end: 3 });
   const backend = tauriTerminalBackend();
   await backend.write("a", "ls\r");
   await backend.resize("a", 100, 30);
   await backend.close("a");
-  expect(await backend.buffer("a")).toBe("buf");
+  expect(await backend.buffer("a")).toEqual({ data: "buf", end: 3 });
   expect(invoke.mock.calls).toEqual([
     ["plugin:voltron-terminal|write", { id: "a", data: "ls\r" }],
     ["plugin:voltron-terminal|resize", { id: "a", cols: 100, rows: 30 }],
@@ -64,12 +64,33 @@ it("routes output events to that session's listeners, and exit events to all", a
   backend.onOutput("b", b);
   backend.onExit(exit);
   await vi.waitFor(() => expect(listeners.size).toBe(2));
-  listeners.get("voltron-terminal://output")?.({ payload: { id: "a", data: "hi" } });
-  expect(a).toHaveBeenCalledWith("hi");
+  listeners.get("voltron-terminal://output")?.({ payload: { id: "a", data: "hi", start: 7 } });
+  expect(a).toHaveBeenCalledWith("hi", 7);
   expect(b).not.toHaveBeenCalled();
   stopA();
   listeners.get("voltron-terminal://output")?.({ payload: { id: "a", data: "again" } });
   expect(a).toHaveBeenCalledTimes(1);
   listeners.get("voltron-terminal://exit")?.({ payload: { id: "b", code: 0 } });
   expect(exit).toHaveBeenCalledWith("b", 0);
+});
+
+it("the buffer is read only once output is being listened to", async () => {
+  invoke.mockResolvedValue({ data: "", end: 0 });
+  const backend = tauriTerminalBackend();
+  await backend.buffer("a");
+  expect(listeners.has("voltron-terminal://output")).toBe(true);
+});
+
+it("an engine that answers the buffer with plain text still works", async () => {
+  invoke.mockResolvedValue("old engine");
+  expect(await tauriTerminalBackend().buffer("a")).toEqual({ data: "old engine" });
+});
+
+it("a failed listen is retried by the next buffer read", async () => {
+  const { listen } = await import("@tauri-apps/api/event");
+  vi.mocked(listen).mockRejectedValueOnce(new Error("not ready"));
+  invoke.mockResolvedValue({ data: "", end: 0 });
+  const backend = tauriTerminalBackend();
+  await expect(backend.buffer("a")).rejects.toThrow("not ready");
+  await expect(backend.buffer("a")).resolves.toEqual({ data: "", end: 0 });
 });

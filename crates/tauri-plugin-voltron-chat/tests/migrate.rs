@@ -1,9 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
+use tauri_plugin_voltron_chat::connections::{list, save, Connection as ChatConnection};
 use tauri_plugin_voltron_chat::events::ChatEvent;
+use tauri_plugin_voltron_chat::secrets::MemorySecrets;
 use tauri_plugin_voltron_chat::settings::SettingsStore;
-use tauri_plugin_voltron_chat::store::{ChatStatus, ChatStore, MIGRATED_FROM_FORGE};
+use tauri_plugin_voltron_chat::store::{
+    ChatStatus, ChatStore, MIGRATED_FROM_FORGE, UNREADABLE_FORGE_CONNECTIONS,
+};
 
 /// Forge's schema (its migrations 001-004), copied for the fixture.
 const FORGE_SCHEMA: &str = "
@@ -33,6 +37,14 @@ ALTER TABLE chats ADD COLUMN pr_url TEXT NULL;
 ALTER TABLE chats ADD COLUMN pr_state TEXT NULL;
 ALTER TABLE chats ADD COLUMN connection TEXT;
 ";
+
+/// A connection as stored (valid `Connection` JSON).
+fn conn(id: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": name, "style": "anthropic",
+        "baseUrl": "https://example.com", "signIn": "none"
+    })
+}
 
 fn forge_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("forge.db");
@@ -69,8 +81,8 @@ fn forge_fixture(dir: &Path) -> PathBuf {
         .unwrap();
     }
     c.execute(
-        "INSERT INTO settings(key,value) VALUES ('connections','[{\"id\":\"conn-1\"}]'), ('chatTextSize','15')",
-        [],
+        "INSERT INTO settings(key,value) VALUES ('connections', ?1), ('chatTextSize','15')",
+        [serde_json::json!([conn("conn-1", "Forge's")]).to_string()],
     )
     .unwrap();
     path
@@ -123,8 +135,8 @@ fn copies_chats_events_and_connections() {
     );
     assert_eq!(store.events_after("c2", 0).unwrap().len(), 1);
     assert_eq!(
-        store.get("connections").as_deref(),
-        Some("[{\"id\":\"conn-1\"}]")
+        connections(&store),
+        serde_json::json!([conn("conn-1", "Forge's")])
     );
     assert_eq!(store.get("chatTextSize"), None);
 }
@@ -151,8 +163,8 @@ fn a_store_with_a_new_chat_and_no_marker_still_gets_forges_chats() {
     assert_eq!(store.get_chat("c1").unwrap().title, "First");
     assert_eq!(store.events_after("c1", 0).unwrap().len(), 3);
     assert_eq!(
-        store.get("connections").as_deref(),
-        Some("[{\"id\":\"conn-1\"}]")
+        connections(&store),
+        serde_json::json!([conn("conn-1", "Forge's")])
     );
     assert!(store.get(MIGRATED_FROM_FORGE).is_some());
 }
@@ -294,17 +306,93 @@ fn a_migrated_chat_with_a_missing_session_opens_and_can_start_a_new_one() {
     );
 }
 
+fn set_forge_connections(forge: &Path, value: serde_json::Value) {
+    Connection::open(forge)
+        .unwrap()
+        .execute(
+            "UPDATE settings SET value = ?1 WHERE key = 'connections'",
+            [value.to_string()],
+        )
+        .unwrap();
+}
+
+fn connections(store: &ChatStore) -> serde_json::Value {
+    serde_json::from_str(&store.get("connections").unwrap()).unwrap()
+}
+
 #[test]
-fn an_existing_connections_setting_is_not_overwritten() {
+fn retry_after_new_connection_imports_nonconflicting_legacy_connections() {
+    // The first copy failed, then the user saved a connection: the retry keeps
+    // it and still brings Forge's, so the copied chats can run on theirs.
     let dir = tempfile::tempdir().unwrap();
     let forge = forge_fixture(dir.path());
     let store = new_store(dir.path());
-    store.set("connections", "[{\"id\":\"mine\"}]").unwrap();
+    assert!(store
+        .migrate_from_forge(&dir.path().join("nope.db"))
+        .is_err());
+    store
+        .set(
+            "connections",
+            &serde_json::json!([conn("mine", "Mine")]).to_string(),
+        )
+        .unwrap();
+    assert_eq!(store.migrate_from_forge(&forge).unwrap(), 2);
+    let ids: Vec<_> = list(&store).into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["mine", "conn-1"]);
+    assert_eq!(
+        store.get_chat("c1").unwrap().connection.as_deref(),
+        Some("conn-1")
+    );
+}
+
+#[test]
+fn conflicting_id_keeps_current_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let forge = forge_fixture(dir.path());
+    set_forge_connections(
+        &forge,
+        serde_json::json!([conn("conn-1", "Forge's"), conn("conn-2", "Other")]),
+    );
+    let store = new_store(dir.path());
+    store
+        .set(
+            "connections",
+            &serde_json::json!([conn("conn-1", "Mine")]).to_string(),
+        )
+        .unwrap();
     assert_eq!(store.migrate_from_forge(&forge).unwrap(), 2);
     assert_eq!(
-        store.get("connections").as_deref(),
-        Some("[{\"id\":\"mine\"}]")
+        connections(&store),
+        serde_json::json!([conn("conn-1", "Mine"), conn("conn-2", "Other")])
     );
+}
+
+#[test]
+fn malformed_legacy_connections_are_kept_aside_and_a_save_keeps_everything() {
+    // Review I-1: one bad legacy entry must never reach the live list, where
+    // it would make every connection unreadable and the next save wipe them.
+    let dir = tempfile::tempdir().unwrap();
+    let forge = forge_fixture(dir.path());
+    let bad = serde_json::json!({ "id": "broken", "name": "No style" });
+    set_forge_connections(&forge, serde_json::json!([conn("conn-1", "Forge's"), bad]));
+    let store = new_store(dir.path());
+    store
+        .set(
+            "connections",
+            &serde_json::json!([conn("mine", "Mine")]).to_string(),
+        )
+        .unwrap();
+    assert_eq!(store.migrate_from_forge(&forge).unwrap(), 2);
+    let ids: Vec<_> = list(&store).into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["mine", "conn-1"]);
+    let aside: serde_json::Value =
+        serde_json::from_str(&store.get(UNREADABLE_FORGE_CONNECTIONS).unwrap()).unwrap();
+    assert_eq!(aside, serde_json::json!([bad]));
+    // A later save keeps every connection.
+    let new: ChatConnection = serde_json::from_value(conn("", "New")).unwrap();
+    save(&store, &MemorySecrets::default(), new, None).unwrap();
+    let names: Vec<_> = list(&store).into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Mine", "Forge's", "New"]);
 }
 
 #[test]
@@ -314,20 +402,18 @@ fn connections_survive_a_later_run_when_forge_had_no_chats() {
     let c = Connection::open(&path).unwrap();
     c.execute_batch(FORGE_SCHEMA).unwrap();
     c.execute(
-        "INSERT INTO settings(key,value) VALUES ('connections','[{\"id\":\"old\"}]')",
-        [],
+        "INSERT INTO settings(key,value) VALUES ('connections', ?1)",
+        [serde_json::json!([conn("old", "Old")]).to_string()],
     )
     .unwrap();
     drop(c);
     let store = new_store(dir.path());
     assert_eq!(store.migrate_from_forge(&path).unwrap(), 0);
-    // The user saves a connection in the plugin, then relaunches.
-    store.set("connections", "[{\"id\":\"new\"}]").unwrap();
+    // The user replaces the list in the plugin, then relaunches.
+    let mine = serde_json::json!([conn("new", "New")]);
+    store.set("connections", &mine.to_string()).unwrap();
     assert_eq!(store.migrate_from_forge(&path).unwrap(), 0);
-    assert_eq!(
-        store.get("connections").as_deref(),
-        Some("[{\"id\":\"new\"}]")
-    );
+    assert_eq!(connections(&store), mine);
 }
 
 #[test]
@@ -341,7 +427,7 @@ fn migrates_from_a_wal_mode_forge_database() {
         c.execute_batch(
             "INSERT INTO workspaces(id,name,created_at,updated_at) VALUES ('ws','W','t','t');
              INSERT INTO chats(id,workspace_id,title,created_at,updated_at) VALUES ('w','ws','Wal','t','u');
-             INSERT INTO settings(key,value) VALUES ('connections','[1]');",
+             INSERT INTO settings(key,value) VALUES ('connections','[{\"id\":\"w1\",\"name\":\"W\",\"style\":\"anthropic\",\"baseUrl\":\"https://example.com\",\"signIn\":\"none\"}]');",
         )
         .unwrap();
         let json = serde_json::to_string(&ChatEvent::TextDone { text: "x".into() }).unwrap();
@@ -355,7 +441,7 @@ fn migrates_from_a_wal_mode_forge_database() {
     let store = new_store(dir.path());
     assert_eq!(store.migrate_from_forge(&path).unwrap(), 1);
     assert_eq!(store.events_after("w", 0).unwrap().len(), 1);
-    assert_eq!(store.get("connections").as_deref(), Some("[1]"));
+    assert_eq!(connections(&store), serde_json::json!([conn("w1", "W")]));
 }
 
 #[test]
@@ -368,12 +454,12 @@ fn migrates_from_a_wal_database_while_forge_still_has_it_open() {
     live.execute_batch(
         "INSERT INTO workspaces(id,name,created_at,updated_at) VALUES ('ws','W','t','t');
          INSERT INTO chats(id,workspace_id,title,created_at,updated_at) VALUES ('l','ws','Live','t','u');
-         INSERT INTO settings(key,value) VALUES ('connections','[2]');",
+         INSERT INTO settings(key,value) VALUES ('connections','[{\"id\":\"w2\",\"name\":\"W\",\"style\":\"anthropic\",\"baseUrl\":\"https://example.com\",\"signIn\":\"none\"}]');",
     )
     .unwrap();
     let store = new_store(dir.path());
     assert_eq!(store.migrate_from_forge(&path).unwrap(), 1);
-    assert_eq!(store.get("connections").as_deref(), Some("[2]"));
+    assert_eq!(connections(&store), serde_json::json!([conn("w2", "W")]));
     drop(live);
 }
 

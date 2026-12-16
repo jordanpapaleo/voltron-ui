@@ -423,6 +423,87 @@ describe("changes on disk", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it("refresh that grows a clean file past the preview cap with an equal prefix makes the editor read-only and save does not call fileWrite", async () => {
+    const view = renderView({ refreshKey: 0 });
+    await openFile(/README\.txt/);
+    // The file grew on disk; the preview still holds the same (unchanged) start.
+    backend.handle("filePreview", () => ({
+      text: disk.text,
+      binary: false,
+      truncated: true,
+      version: null,
+    }));
+    rerenderWith(view, 1);
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText(/Read-only: larger than 1 MB; showing the start/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("textbox", { name: "README.txt" })).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    save();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("refresh that turns a clean file lossy or binary with equal text applies that too", async () => {
+    const view = renderView({ refreshKey: 0 });
+    await openFile(/README\.txt/);
+    backend.handle("filePreview", () => ({
+      text: disk.text,
+      binary: false,
+      truncated: false,
+      lossy: true,
+      version: "v1",
+    }));
+    rerenderWith(view, 1);
+    await vi.waitFor(() =>
+      expect(screen.getByText(/Read-only: not UTF-8 text/)).toBeInTheDocument(),
+    );
+  });
+
+  it("save with a null refreshed version goes through the conflict prompt", async () => {
+    backend.handle("fileWrite", () => "v5");
+    const answers = [false, false]; // don't overwrite, don't reload
+    backend.handle("confirm", () => answers.shift());
+    const view = renderView({ refreshKey: 0 });
+    await openFile(/README\.txt/);
+    // A refresh of the unchanged file comes back with no version.
+    backend.handle("filePreview", () => ({ text: disk.text, binary: false, truncated: false }));
+    rerenderWith(view, 1);
+    await new Promise((r) => setTimeout(r, 10));
+
+    type("!");
+    save();
+    await vi.waitFor(() =>
+      expect(backend.calls.filter((c) => c.cmd === "confirm")).toHaveLength(2),
+    );
+    expect(backend.calls.find((c) => c.cmd === "confirm")?.args.message).toBe(
+      "README.txt changed on disk since you opened it. Overwrite it with your version?",
+    );
+    expect(writes()).toHaveLength(0);
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+  });
+
+  it("save with a null refreshed version overwrites only after the user confirms", async () => {
+    backend.handle("fileWrite", () => "v5");
+    backend.handle("confirm", () => true);
+    const view = renderView({ refreshKey: 0 });
+    await openFile(/README\.txt/);
+    backend.handle("filePreview", () => ({ text: disk.text, binary: false, truncated: false }));
+    rerenderWith(view, 1);
+    await new Promise((r) => setTimeout(r, 10));
+
+    type("!");
+    save();
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    expect(backend.calls.filter((c) => c.cmd === "confirm")).toHaveLength(1);
+    expect(writes()[0].args).toMatchObject({ contents: "# Hello!", expectedVersion: null });
+  });
+
   it("changed on disk: cancelling both keeps your edits unsaved", async () => {
     backend.handle("fileWrite", () => {
       throw new FileChangedError();

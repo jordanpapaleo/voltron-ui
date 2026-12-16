@@ -61,19 +61,164 @@ it("the running bar shows while running; Stop and ⌃C both stop", async () => {
   receive(userMsg("go", 1));
   const stop = screen.getByRole("button", { name: /Stop/ });
   await userEvent.click(stop);
-  fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+  fireEvent.keyDown(box(), { key: "c", ctrlKey: true });
   await waitFor(() => expect(backend.calls.filter((c) => c.cmd === "chat_stop")).toHaveLength(2));
   receive(turnDone(2));
   expect(screen.queryByRole("button", { name: /Stop/ })).not.toBeInTheDocument();
 });
 
-it("Retry resends the last user message", async () => {
-  renderView();
+describe("⌃C stops only the focused chat", () => {
+  const stops = () => backend.calls.filter((c) => c.cmd === "chat_stop");
+
+  it("Ctrl+C in another element does not stop a running chat", async () => {
+    render(
+      <>
+        <input aria-label="Elsewhere" />
+        <ChatView
+          chatId="c1"
+          backend={backend}
+          store={store}
+          modelOptions={buildModelOptions(models)}
+        />
+      </>,
+    );
+    await screen.findByText("What should we work on?");
+    receive(userMsg("go", 1));
+    const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+    elsewhere.focus();
+    fireEvent.keyDown(elsewhere, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await act(async () => {});
+    expect(stops()).toHaveLength(0);
+  });
+
+  it("Ctrl+C with selected text does not stop", async () => {
+    renderView();
+    await screen.findByText("What should we work on?");
+    receive(userMsg("copy this", 1));
+    const bubble = screen.getByText("copy this");
+    const range = document.createRange();
+    range.selectNodeContents(bubble);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const event = fireEvent.keyDown(bubble, { key: "c", ctrlKey: true });
+    await act(async () => {});
+    expect(event).toBe(true); // not prevented: the copy goes ahead
+    expect(stops()).toHaveLength(0);
+    selection?.removeAllRanges();
+  });
+
+  it("Ctrl+C in the transcript, with nothing selected, stops", async () => {
+    renderView();
+    await screen.findByText("What should we work on?");
+    receive(userMsg("go", 1));
+    fireEvent.keyDown(screen.getByText("go"), { key: "c", ctrlKey: true });
+    await waitFor(() => expect(stops()).toHaveLength(1));
+  });
+
+  it("Ctrl+C in a chat that is hidden (a background Dock tab) does not stop it", async () => {
+    render(
+      <div hidden>
+        <ChatView chatId="c1" backend={backend} store={store} modelOptions={[]} />
+      </div>,
+    );
+    await waitFor(() => expect(backend.calls.some((c) => c.cmd === "chat_events")).toBe(true));
+    receive(userMsg("go", 1));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message the agent", hidden: true }), {
+      key: "c",
+      ctrlKey: true,
+    });
+    await act(async () => {});
+    expect(stops()).toHaveLength(0);
+  });
+
+  it("text selected outside the chat doesn't block Ctrl+C in it", async () => {
+    render(
+      <>
+        <p>elsewhere text</p>
+        <ChatView chatId="c1" backend={backend} store={store} modelOptions={[]} />
+      </>,
+    );
+    await screen.findByText("What should we work on?");
+    receive(userMsg("go", 1));
+    const range = document.createRange();
+    range.selectNodeContents(screen.getByText("elsewhere text"));
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.keyDown(box(), { key: "c", ctrlKey: true });
+    await waitFor(() => expect(stops()).toHaveLength(1));
+    selection?.removeAllRanges();
+  });
+
+  it("two mounted views of one chat send one stop", async () => {
+    render(
+      <>
+        <ChatView chatId="c1" backend={backend} store={store} modelOptions={[]} />
+        <ChatView chatId="c1" backend={backend} store={store} modelOptions={[]} />
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByText("What should we work on?")).toHaveLength(2));
+    receive(userMsg("go", 1));
+    fireEvent.keyDown(screen.getAllByRole("textbox", { name: "Message the agent" })[0], {
+      key: "c",
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(stops()).toHaveLength(1));
+    await act(async () => {});
+    expect(stops()).toHaveLength(1);
+  });
+});
+
+describe("Retry", () => {
+  const sends = () => backend.calls.filter((c) => c.cmd === "chat_send");
+  const image = { path: "/data/a.png", mediaType: "image/png", width: 4, height: 4 };
+
+  it("resends the failed turn's text and attachments", async () => {
+    renderView();
+    await screen.findByText("What should we work on?");
+    receive(
+      stored(1, { type: "userMessage", text: "build it", queued: false, attachments: [image] }),
+    );
+    receive(stored(2, { type: "runtimeError", message: "boom", retryable: true }));
+    receive(turnDone(3));
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(sends().at(-1)?.args).toMatchObject({ text: "build it", attachments: [image] });
+  });
+
+  it("historical failures show no Retry", async () => {
+    renderView();
+    await screen.findByText("What should we work on?");
+    receive(userMsg("first", 1));
+    receive(stored(2, { type: "runtimeError", message: "boom", retryable: true }));
+    receive(turnDone(3));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    receive(userMsg("second", 4));
+    receive(turnDone(5));
+    expect(screen.getByText("boom")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("a non-retryable failure shows no Retry", async () => {
+    renderView();
+    await screen.findByText("What should we work on?");
+    receive(userMsg("go", 1));
+    receive(stored(2, { type: "runtimeError", message: "bad key", retryable: false }));
+    receive(turnDone(3));
+    expect(screen.getByText("bad key")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+});
+
+it("a rejected send is reported and its draft comes back", async () => {
+  backend.handle("chatSend", () => Promise.reject(new Error("offline")));
+  const onError = vi.fn();
+  renderView({ onError });
   await screen.findByText("What should we work on?");
-  receive(userMsg("build it", 1));
-  receive(stored(2, { type: "runtimeError", message: "boom", retryable: true }));
-  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(backend.calls.filter((c) => c.cmd === "chat_send").at(-1)?.args.text).toBe("build it");
+  await userEvent.type(box(), "keep me{Enter}");
+  await waitFor(() => expect(onError).toHaveBeenCalledWith("Couldn't send", expect.any(Error)));
+  await waitFor(() => expect(box()).toHaveValue("keep me"));
 });
 
 it("shows the session's model and skill count", async () => {
@@ -312,7 +457,8 @@ describe("access requests", () => {
     backend.pending.c1 = [{ ...request, exists: false }];
     renderView();
     const card = await screen.findByRole("group", { name: "Access request" });
-    expect(within(card).getByRole("button", { name: "Allow" })).toBeDisabled();
+    // Hidden, not disabled: it can't act.
+    expect(within(card).queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
     expect(card).toHaveTextContent("doesn't exist");
   });
 });

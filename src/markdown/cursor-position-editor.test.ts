@@ -47,8 +47,12 @@ const CORPUS: Record<string, string> = {
   "bare url": "see https://x.com end",
   "literal asterisks": "2 * 3 * 4",
   "snake case word": "foo_bar_baz here",
-  "highlight is literal": "a ==h== b",
-  "underline html is literal": "a <u>u</u> b",
+  highlight: "a ==h== b",
+  underline: "a <u>u</u> b",
+  "highlight edge space": "==one&#32;==two==&#32;three==",
+  "marks ending containers": "# a ==h==\n\n- **b**\n\n> a *i*\n\n| h |\n| --- |\n| <u>c</u> |",
+  "highlight and underline nested": "==**b** <u>*i*</u>== x",
+  "literal == and html": "a == b x==y <b>c</b> \\==z== <script>s</script>",
   "standalone image": "before\n\n![alt](http://x/y.png)\n\nafter",
   table: "| a | b |\n| --- | --- |\n| 1 | 2 |",
   "soft break": "line1\nline2",
@@ -62,6 +66,13 @@ const CORPUS: Record<string, string> = {
   "nested mixed emphasis": "a *b **c** d* e",
   "code span with backtick": "`` a ` b ``",
   "extra blank lines": "a\n\n\n\nb",
+  // Blank runs inside code are code, not NBSP placeholders (V-BUG-1).
+  "fenced code with extra blank lines": "```\na\n\n\n\nb\n```\n\n\n\nafter",
+  "list-nested fence": "- item\n\n  ```\n  a\n  b\n  ```",
+  "list-nested fence with extra blank lines": "- item\n\n  ```\n  a\n\n\n\n  b\n  ```\n\nafter",
+  "deeply nested fence": "- a\n  - b\n\n    ```js\n    x\n      y\n    ```",
+  "indented code": "intro\n\n    code a\n      code b\n\nafter",
+  "indented code with blank lines": "intro\n\n    a\n\n\n\n    b\n\n\n\nafter",
   "three newlines": "a\n\n\nb",
   "leading blank lines": "\n\n\na",
   "trailing blank lines": "a\n\n\n\n",
@@ -124,6 +135,12 @@ const CORPUS: Record<string, string> = {
   "soft break after code span": "`fn()`\nnext line",
   "soft break after link": "[text](https://x.com)\nnext line",
   "soft break after plain text": "plain text\nnext line",
+
+  // 5. Found by the wave-3 review (lane-A-review-3.md).
+  "hard break, not first block": "# h\n\npara\\\nnext\n\n> a\\\n> b",
+  "list item starting with a fence": "- ```js\n  let a = 1;\n  ```\n- here text",
+  "ordered item starting with a fence": "1. ```\n   x\n   ```\n2. after",
+  "nested item starting with a fence": "- a\n  - ```\n    x\n    ```\n- after",
 };
 
 /**
@@ -137,6 +154,11 @@ const CORPUS: Record<string, string> = {
  *
  * Keep this list in step with NoteEditor's extensions array.
  */
+/** Text offset of the caret placed just before `word` in `markdown`. */
+function offsetBeforeWord(markdown: string, word: string): number {
+  return markdownIndexToTextOffset(markdown, markdown.indexOf(word));
+}
+
 const INTERACTION_ONLY: AnyExtension[] = [
   Placeholder.configure({ placeholder: "Start writing…" }),
   FindReplaceExtension,
@@ -225,6 +247,22 @@ describe("cursor-position — agreement with the real editor", () => {
       } finally {
         editor.destroy();
       }
+    }
+  });
+
+  it("maps carets after a list item that starts with a fence to the same words", () => {
+    const markdown = "- ```js\n  let a = 1;\n  ```\n- here text";
+    const editor = makeEditor(markdown);
+    try {
+      const doc = editor.state.doc;
+      for (const word of ["let", "here"]) {
+        const pos = textOffsetToDocPosition(doc, offsetBeforeWord(markdown, word));
+        expect(doc.textBetween(pos, pos + word.length)).toBe(word);
+        const back = textOffsetToMarkdownIndex(markdown, docPositionToTextOffset(doc, pos));
+        expect(markdown.slice(back, back + word.length)).toBe(word);
+      }
+    } finally {
+      editor.destroy();
     }
   });
 

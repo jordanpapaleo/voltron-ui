@@ -173,3 +173,19 @@ it("with two queued, a steer takes the first and the second still waits", () => 
   expect(turns[0].steers?.map((s) => s.text)).toEqual(["one"]);
   expect(turns[1].status).toBe("pending");
 });
+
+it("finished turns keep identity across deltas", () => {
+  const turns = reduceEvents([
+    user("one"),
+    { type: "textDone", text: "First" },
+    turnDone(),
+    user("two"),
+    { type: "textDelta", text: "Sec" },
+  ]);
+  const next = applyEvent(turns, { type: "textDelta", text: "ond" });
+  expect(next).not.toBe(turns);
+  expect(next[0]).toBe(turns[0]);
+  expect(next[1]).not.toBe(turns[1]);
+  const finished = applyEvent(next, turnDone());
+  expect(finished[0]).toBe(turns[0]);
+});

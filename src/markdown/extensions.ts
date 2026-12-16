@@ -3,7 +3,9 @@ import {
   type Editor,
   Extension,
   InputRule,
+  type Mark,
   mergeAttributes,
+  type Node as TiptapNode,
 } from "@tiptap/core";
 import Highlight from "@tiptap/extension-highlight";
 import Image, { type ImageOptions } from "@tiptap/extension-image";
@@ -14,11 +16,14 @@ import TableHeader from "@tiptap/extension-table-header";
 import TableRow from "@tiptap/extension-table-row";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
+import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import taskListPlugin from "markdown-it-task-lists";
+import { MarkdownSerializerState } from "prosemirror-markdown";
 import { Markdown } from "tiptap-markdown";
+import { highlightCanOpen, highlightCloseAt, underlineCloseAt } from "./inline-delimiters";
 
 /**
  * Framework-free editor building blocks used by MarkdownEditor (ported from
@@ -32,6 +37,48 @@ import { Markdown } from "tiptap-markdown";
 /** Non-breaking space used as the placeholder that survives markdown round-trips. */
 const NBSP = " ";
 
+/** Block tokens whose lines are verbatim content, never prose. */
+const VERBATIM_BLOCK_TOKENS = new Set(["fence", "code_block", "html_block"]);
+
+/**
+ * Turn each run of 3+ newlines into NBSP placeholder paragraphs, but only where
+ * the run is prose. A run inside a fenced, indented or HTML block (at any
+ * nesting depth: blockquote, list item) is real content and is left
+ * byte-for-byte alone. Code ranges come from a scratch block parse of the same
+ * source, so container rules (lazy continuation, list indents, `>` prefixes)
+ * are exactly markdown-it's own.
+ *
+ * @param src - Normalized markdown source (markdown-it has already mapped CRLF to LF)
+ * @param md - The markdown-it instance, used for the scratch block parse
+ * @returns The source with prose blank runs expanded
+ */
+// biome-ignore lint/suspicious/noExplicitAny: markdown-it instance type not exported by tiptap-markdown
+function expandBlankLinesOutsideCode(src: string, md: any): string {
+  if (!/\n{3,}/.test(src)) return src;
+
+  // [startLine, endLine) ranges of verbatim blocks.
+  const verbatim: Array<[number, number]> = [];
+  const tokens: Array<{ type: string; map: [number, number] | null }> = [];
+  md.block.parse(src, md, {}, tokens);
+  for (const token of tokens) {
+    if (VERBATIM_BLOCK_TOKENS.has(token.type) && token.map) verbatim.push(token.map);
+  }
+
+  let line = 0;
+  let scanned = 0;
+  return src.replace(/\n{3,}/g, (match: string, offset: number) => {
+    for (let i = scanned; i < offset; i++) if (src.charCodeAt(i) === 10) line++;
+    scanned = offset;
+    // The run's first newline ends line `line`; the blank lines it creates are
+    // line + 1 .. line + match.length - 1.
+    const firstBlank = line + 1;
+    const lastBlank = line + match.length - 1;
+    const touchesCode = verbatim.some(([start, end]) => firstBlank < end && lastBlank >= start);
+    if (touchesCode) return match;
+    return `\n\n${`${NBSP}\n\n`.repeat(match.length - 2)}`;
+  });
+}
+
 // Extends Paragraph to preserve blank lines (empty paragraphs) through markdown round-trips.
 // Empty paragraphs are serialized as a single NBSP character so markdown-it doesn't collapse
 // them, and a preprocessor restores them when parsing content that has extra blank lines.
@@ -40,8 +87,35 @@ export const ParagraphMarkdown = Paragraph.extend({
     return {
       markdown: {
         // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
-        serialize(state: any, node: any) {
-          if (node.childCount === 0 || node.textContent === NBSP) {
+        serialize(state: any, node: any, parent: any, index: number) {
+          const empty = node.childCount === 0 || node.textContent === NBSP;
+          // TipTap's trailing-node plugin keeps an empty paragraph after a
+          // document that ends in a list, code block, table or quote, so the
+          // caret can leave it. That paragraph is editor scaffolding, not
+          // content: writing it would add an NBSP line to the file on every
+          // save. Skip it. (An empty paragraph after another paragraph is a
+          // real blank line and is still written.)
+          if (
+            empty &&
+            parent?.type?.name === "doc" &&
+            index > 0 &&
+            index === parent.childCount - 1 &&
+            parent.child(index - 1).type.name !== "paragraph"
+          ) {
+            return;
+          }
+          // The empty first paragraph the parser adds before a code block that
+          // starts a list item (see the codeBlock `updateDOM`): not content.
+          if (
+            empty &&
+            index === 0 &&
+            parent?.type?.name === "listItem" &&
+            parent.childCount > 1 &&
+            parent.child(1).type.name === "codeBlock"
+          ) {
+            return;
+          }
+          if (empty) {
             state.write(NBSP); // NBSP placeholder — survives markdown round-trip
           } else {
             state.renderInline(node);
@@ -56,10 +130,7 @@ export const ParagraphMarkdown = Paragraph.extend({
               // so they survive the markdown-it block parser which collapses multiple blank lines.
               // biome-ignore lint/suspicious/noExplicitAny: markdown-it core ruler state not exported
               md.core.ruler.before("block", "preserve-blank-lines", (state: any) => {
-                state.src = state.src.replace(/\n{3,}/g, (match: string) => {
-                  const extraBlanks = match.length - 2;
-                  return `\n\n${`${NBSP}\n\n`.repeat(extraBlanks)}`;
-                });
+                state.src = expandBlankLinesOutsideCode(state.src, state.md);
               });
               md.__blankLinesAdded = true;
             }
@@ -170,35 +241,91 @@ export const TaskListMarkdown = TaskList.extend({
       // input rule, so we match only the checkbox portion here.
       new InputRule({
         find: /^\[([xX ]?)\]\s$/,
-        handler: ({ state, match }) => {
+        handler: ({ state, range, match }) => {
           const checked = match[1]?.toLowerCase() === "x";
           const { $from } = state.selection;
           const taskListType = state.schema.nodes.taskList;
           const taskItemType = state.schema.nodes.taskItem;
           const listItemType = state.schema.nodes.listItem;
-          if (!taskListType || !taskItemType || !listItemType) return;
+          const bulletListType = state.schema.nodes.bulletList;
+          if (!taskListType || !taskItemType || !listItemType || !bulletListType) return null;
 
-          // Only fire when inside a bulletList listItem
-          let listItemDepth = -1;
-          for (let d = $from.depth; d >= 0; d--) {
-            if ($from.node(d).type === listItemType) {
-              listItemDepth = d;
-              break;
-            }
+          // Only fire in the first text block of a bulletList's listItem: the
+          // marker has to sit at the very start of the item.
+          // Ordered lists are deliberately excluded: `1. [ ] ` stays literal
+          // text, because task lists serialize as `- ` bullets and converting
+          // would silently change the list type.
+          const itemDepth = $from.depth - 1;
+          if (itemDepth < 1) return null;
+          const item = $from.node(itemDepth);
+          const list = $from.node(itemDepth - 1);
+          if (item.type !== listItemType || list.type !== bulletListType) return null;
+          if ($from.index(itemDepth) !== 0) return null;
+
+          // The item's content minus the typed marker. The rule fires before the
+          // final space is inserted, so the marker in the doc is `range`.
+          const markerFrom = range.from - $from.start();
+          const markerTo = range.to - $from.start();
+          const firstBlock = item.firstChild;
+          if (!firstBlock) return null;
+          const strippedBlock = firstBlock.copy(
+            firstBlock.content.cut(0, markerFrom).append(firstBlock.content.cut(markerTo)),
+          );
+          const itemContent = item.content.replaceChild(0, strippedBlock);
+          if (!taskItemType.validContent(itemContent)) return null;
+          const taskItem = taskItemType.create({ checked }, itemContent);
+
+          // Split the list at this item: earlier siblings stay a bullet list,
+          // the item becomes a task list, later siblings stay a bullet list. A
+          // task list right before or after (from converting a neighbour) is
+          // joined, so items converted one by one end up in one task list.
+          const index = $from.index(itemDepth - 1);
+          const before: (typeof item)[] = [];
+          const after: (typeof item)[] = [];
+          list.forEach((child, _offset, i) => {
+            if (i < index) before.push(child);
+            else if (i > index) after.push(child);
+          });
+
+          let from = $from.before(itemDepth - 1);
+          let to = $from.after(itemDepth - 1);
+          const container = $from.node(itemDepth - 2);
+          const listIndex = $from.index(itemDepth - 2);
+          const tasksBefore: (typeof item)[] = [];
+          const tasksAfter: (typeof item)[] = [];
+          const prev = listIndex > 0 ? container.child(listIndex - 1) : null;
+          if (!before.length && prev?.type === taskListType) {
+            prev.forEach((child) => {
+              tasksBefore.push(child);
+            });
+            from -= prev.nodeSize;
           }
-          if (listItemDepth < 0) return;
+          const next = listIndex + 1 < container.childCount ? container.child(listIndex + 1) : null;
+          if (!after.length && next?.type === taskListType) {
+            next.forEach((child) => {
+              tasksAfter.push(child);
+            });
+            to += next.nodeSize;
+          }
+
+          const replacement = [];
+          if (before.length) replacement.push(bulletListType.create(list.attrs, before));
+          replacement.push(taskListType.create(null, [...tasksBefore, taskItem, ...tasksAfter]));
+          if (after.length) replacement.push(bulletListType.create(list.attrs, after));
 
           const { tr } = state;
-          // Replace the entire bulletList in one operation to avoid intermediate invalid state
-          const bulletListStart = $from.before(listItemDepth - 1);
-          const bulletListEnd = $from.after(listItemDepth - 1);
-          const paragraph = state.schema.nodes.paragraph?.create();
-          const taskItem = taskItemType.create({ checked }, paragraph ?? undefined);
-          const taskList = taskListType.create(null, taskItem);
-          tr.replaceWith(bulletListStart, bulletListEnd, taskList);
-          // Place cursor inside the new task item's paragraph:
-          // taskList(+1) > taskItem(+1) > paragraph(+1) = +3 from bulletListStart
-          tr.setSelection(TextSelection.create(tr.doc, bulletListStart + 3));
+          tr.replaceWith(from, to, replacement);
+
+          // Caret: where the marker was, in the converted item's first block.
+          // taskList(+1) > preceding task items > taskItem(+1) > block(+1)
+          const precedingList = before.length ? replacement[0].nodeSize : 0;
+          const precedingItems = tasksBefore.reduce((size, n) => size + n.nodeSize, 0);
+          tr.setSelection(
+            TextSelection.create(
+              tr.doc,
+              from + precedingList + 1 + precedingItems + 2 + markerFrom,
+            ),
+          );
         },
       }),
     ];
@@ -229,17 +356,60 @@ export const TaskListMarkdown = TaskList.extend({
               md.__taskListsAdded = true;
             }
           },
-          // updateDOM converts markdown-it-task-lists output classes to tiptap data-type attrs
+          // updateDOM converts markdown-it-task-lists output classes to tiptap data-type attrs.
+          // A markdown list can mix task and plain items (`- one` / `- [ ] two`):
+          // it is split into runs, so the plain items stay a bullet list and the
+          // task items a task list. Marking the whole list as a task list made
+          // ProseMirror invent an empty task item on every reload.
           updateDOM(element: Element) {
-            [...element.querySelectorAll(".contains-task-list")].forEach((list) => {
-              list.setAttribute("data-type", "taskList");
-            });
+            [...element.querySelectorAll(".contains-task-list")].forEach(splitMixedTaskList);
           },
         },
       },
     };
   },
 });
+
+/** Mark a task list, splitting a mixed one into task and plain runs. */
+function splitMixedTaskList(list: Element): void {
+  const items = [...list.children];
+  const isTask = (li: Element) => li.classList.contains("task-list-item");
+  if (list.tagName === "OL") {
+    // Task items exist only in bullet lists (they serialize as `- [ ] `).
+    // Keep an ordered list ordered, with its checkboxes as the literal text
+    // they were typed as, rather than turning it into a bullet task list.
+    list.classList.remove("contains-task-list");
+    for (const li of items.filter(isTask)) {
+      const input = li.querySelector("input.task-list-item-checkbox");
+      const literal = input?.hasAttribute("checked") ? "[x]" : "[ ]";
+      if (input) input.replaceWith(list.ownerDocument.createTextNode(literal));
+      li.classList.remove("task-list-item");
+    }
+    return;
+  }
+  if (items.every(isTask)) {
+    list.setAttribute("data-type", "taskList");
+    return;
+  }
+  const doc = list.ownerDocument;
+  const runs: Element[] = [];
+  let current: Element | null = null;
+  let currentIsTask = false;
+  for (const li of items) {
+    const task = isTask(li);
+    if (!current || task !== currentIsTask) {
+      current = doc.createElement("ul");
+      if (task) {
+        current.className = "contains-task-list";
+        current.setAttribute("data-type", "taskList");
+      }
+      currentIsTask = task;
+      runs.push(current);
+    }
+    current.appendChild(li);
+  }
+  list.replaceWith(...runs);
+}
 
 export const TaskItemMarkdown = TaskItem.extend({
   addStorage() {
@@ -260,6 +430,338 @@ export const TaskItemMarkdown = TaskItem.extend({
                 input.remove();
               }
             });
+          },
+        },
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Underline and highlight (V-ISSUE-1, decision D8)
+//
+// Both round-trip through a deliberately narrow syntax: `<u>…</u>` and
+// `==…==`. Note HTML stays off (`html: false`): the `<u>` rule matches only
+// that exact tag pair, so `<script>`, `<b>` or `<u onclick=…>` remain literal
+// text. Literal `<`/`>` typed in the editor are written as entities, and a
+// literal `==x==` is written as `\==x==`, so neither turns into a mark on reload.
+// ---------------------------------------------------------------------------
+
+/**
+ * A markdown-it inline rule for a fixed delimiter pair that wraps inline
+ * content (which is parsed normally, so marks nest). `findClose` returns the
+ * index of the closing delimiter, or -1.
+ */
+function delimitedInlineRule(
+  open: string,
+  close: string,
+  tag: string,
+  canOpen: (src: string, pos: number) => boolean,
+  findClose: (src: string, from: number, max: number) => number,
+) {
+  // biome-ignore lint/suspicious/noExplicitAny: markdown-it inline state type not exported
+  return (state: any, silent: boolean): boolean => {
+    const start: number = state.pos;
+    if (!state.src.startsWith(open, start) || !canOpen(state.src, start)) return false;
+    const contentStart = start + open.length;
+    const closeAt = findClose(state.src, contentStart, state.posMax);
+    if (closeAt <= contentStart) return false;
+    if (!silent) {
+      const max = state.posMax;
+      state.push(`${tag}_open`, tag, 1).markup = open;
+      state.pos = contentStart;
+      state.posMax = closeAt;
+      state.md.inline.tokenize(state);
+      state.posMax = max;
+      state.push(`${tag}_close`, tag, -1).markup = close;
+    }
+    state.pos = closeAt + close.length;
+    return true;
+  };
+}
+
+/** `==x==`: no space just inside either delimiter, and no third `=` beside one. */
+const highlightRule = delimitedInlineRule("==", "==", "mark", highlightCanOpen, highlightCloseAt);
+
+/** `<u>x</u>`, exactly: no attributes, lowercase only. */
+const underlineRule = delimitedInlineRule("<u>", "</u>", "u", () => true, underlineCloseAt);
+
+/**
+ * Escape a literal `==x==` in text so it reloads as text, not a highlight:
+ * `\=` is a markdown escape for `=`, which breaks the opening delimiter.
+ * Mirrors `highlightRule`'s opener and closer conditions.
+ */
+function escapeHighlightDelimiters(text: string): string {
+  return text.replace(/(^|[^=])==(?=[^\s=])((?:(?!==)[\s\S])*?[^\s=])==(?!=)/g, "$1\\==$2==");
+}
+
+/** tiptap-markdown's own text escaping: `<`/`>` become entities. */
+function escapeHtml(text: string): string {
+  return text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: prosemirror-markdown serializer specs are untyped here
+type SerializerSpecs = Record<string, any>;
+/** The parts of prosemirror-markdown's state used below; the rest is `@internal` in its typings. */
+interface SerializerStateInternals {
+  out: string;
+  inTable: boolean;
+  inlineContext: { text: string; start: boolean } | null;
+  esc(str: string, startOfLine?: boolean): string;
+  text(text: string, shouldEscape?: boolean): void;
+  renderContent(parent: ProseMirrorNode): void;
+}
+type SerializerStateClass = new (
+  nodes: SerializerSpecs,
+  marks: SerializerSpecs,
+  options: { hardBreakNodeName: string },
+) => SerializerStateInternals;
+
+/**
+ * prosemirror-markdown's own serializer state, plus `inTable` (set by
+ * tiptap-markdown's table serializer) and pipe escaping inside table cells.
+ *
+ * tiptap-markdown 0.9's state subclass is not used: it overrides `render` and
+ * `markString` to move whitespace out of marks (`trimInline`) using offsets
+ * into `state.out`, but prosemirror-markdown 1.14 buffers inline text before it
+ * reaches `out`, so the offsets are stale and the trim cuts the wrong bytes
+ * (`- **b**` saved as `- b**`). prosemirror-markdown 1.14 already expels
+ * enclosing whitespace itself, so the base state is all that is needed.
+ */
+class VoltronSerializerState extends (MarkdownSerializerState as unknown as SerializerStateClass) {
+  inTable = false;
+
+  /**
+   * In a table cell, every `|` is written as `\|`, in text and in code spans
+   * alike: GFM splits cells on unescaped pipes before inline parsing, and
+   * removes the backslash from `\|` even inside a code span.
+   */
+  override text(text: string, shouldEscape = true): void {
+    const inline = this.inlineContext;
+    if (!this.inTable || !inline) {
+      super.text(text, shouldEscape);
+      return;
+    }
+    const escaped = shouldEscape ? this.esc(text, inline.start && !inline.text) : text;
+    super.text(escaped.replace(/\|/g, "\\|"), false);
+  }
+}
+
+/**
+ * tiptap-markdown's hard break calls `state.write("\\\n")`. Inside a
+ * paragraph, prosemirror-markdown 1.14 is buffering the inline text at that
+ * point, and `write` puts the previous block's closing blank line and the line
+ * prefix (`> `, list indent) into that buffer after text already in it: the
+ * paragraph's text lands on the block before it, and quote prefixes double on
+ * every save. Inside inline content the break is added as buffered text
+ * instead. The table branch (`<br>`) and the rule that drops a trailing break
+ * are tiptap-markdown's own.
+ */
+function inlineHardBreak(original: SerializerSpecs[string]) {
+  // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
+  return (state: any, node: ProseMirrorNode, parent: ProseMirrorNode, index: number) => {
+    if (state.inTable || !state.inlineContext) {
+      original?.(state, node, parent, index);
+      return;
+    }
+    for (let i = index + 1; i < parent.childCount; i++) {
+      if (parent.child(i).type !== node.type) {
+        state.text("\\\n", false);
+        return;
+      }
+    }
+  };
+}
+
+/**
+ * The image serializer (prosemirror-markdown's, written for inline images)
+ * writes no block end. Images here are block nodes, so without one the next
+ * block was written on the same line: `![a](x.png)### h` reloads as one
+ * paragraph. An image directly in block content now closes its block.
+ */
+function blockImage(original: SerializerSpecs[string]) {
+  // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
+  return (state: any, node: ProseMirrorNode, parent: ProseMirrorNode, index: number) => {
+    original?.(state, node, parent, index);
+    if (!parent.type.inlineContent) state.closeBlock(node);
+  };
+}
+
+/**
+ * Gives each editor a markdown serializer built on `VoltronSerializerState`,
+ * replacing `storage.markdown.serializer.serialize` (used by `getMarkdown`
+ * and by tiptap-markdown's clipboard copy). It runs in `onBeforeCreate` at a
+ * lower priority than tiptap-markdown's Markdown extension (50), whose own
+ * `onBeforeCreate` creates that storage, so it is in place before any
+ * serialization, mounted or not. Nothing outside this editor is changed.
+ */
+const SerializerStateFix = Extension.create({
+  name: "serializerStateFix",
+  priority: 40,
+  onBeforeCreate() {
+    const serializer = (
+      this.editor.storage as {
+        markdown?: {
+          serializer?: {
+            nodes: SerializerSpecs;
+            marks: SerializerSpecs;
+            serialize: (content: ProseMirrorNode) => string;
+          };
+        };
+      }
+    ).markdown?.serializer;
+    if (!serializer) return;
+    serializer.serialize = (content) => {
+      const nodes = serializer.nodes;
+      nodes.hardBreak = inlineHardBreak(nodes.hardBreak);
+      nodes.image = blockImage(nodes.image);
+      const state = new VoltronSerializerState(nodes, serializer.marks, {
+        hardBreakNodeName: "hardBreak",
+      });
+      state.renderContent(content);
+      return state.out;
+    };
+  },
+});
+
+/**
+ * `==` only delimits with no whitespace just inside it, so a highlight whose
+ * text starts or ends with whitespace would not reload as one. (Highlight
+ * cannot use the serializer's whitespace expelling: its flanking rules also
+ * add spaces in text like `sig=abc==&t=xyz==`.) The edge character is written
+ * as a numeric character reference instead, which decodes to the same text.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: ProseMirror nodes from the serializer are untyped here
+function highlightEdgeSpaces(text: string, node: any, parent: any, index: number): string {
+  const highlighted = (n: { marks: ReadonlyArray<{ type: { name: string } }> } | null) =>
+    !!n?.marks.some((m) => m.type.name === "highlight");
+  if (!highlighted(node) || !text) return text;
+  const prev = parent && index > 0 ? parent.child(index - 1) : null;
+  const next = parent && index + 1 < parent.childCount ? parent.child(index + 1) : null;
+  const ref = (ch: string) => `&#${ch.codePointAt(0)};`;
+  let out = text;
+  if (!highlighted(next) && /\s$/.test(out)) out = out.slice(0, -1) + ref(out.slice(-1));
+  if (!highlighted(prev) && /^\s/.test(out)) out = ref(out[0]) + out.slice(1);
+  return out;
+}
+
+/**
+ * StarterKit with markdown specs for its underline mark and its text node.
+ * Overriding the children keeps a single source of each extension (no
+ * duplicate names, no extra packages).
+ */
+const MarkdownStarterKit = StarterKit.extend({
+  addExtensions() {
+    const children = (this.parent?.() ?? []) as AnyExtension[];
+    return children.map((child): AnyExtension => {
+      if (child.name === "underline") {
+        return (child as Mark).extend({
+          addStorage() {
+            return {
+              ...this.parent?.(),
+              markdown: {
+                serialize: {
+                  open: "<u>",
+                  close: "</u>",
+                  mixable: true,
+                  // Not expelled: prosemirror-markdown's flanking fix-up would
+                  // add spaces around a mark in text like `a<u>b</u>c`.
+                  expelEnclosingWhitespace: false,
+                },
+                parse: {
+                  // biome-ignore lint/suspicious/noExplicitAny: markdown-it instance type not exported by tiptap-markdown
+                  setup(md: any) {
+                    if (md.__underlineAdded) return;
+                    md.inline.ruler.before("emphasis", "underline_u", underlineRule);
+                    md.__underlineAdded = true;
+                  },
+                },
+              },
+            };
+          },
+        });
+      }
+      if (child.name === "bulletList") {
+        return (child as TiptapNode).extend({
+          addStorage() {
+            return {
+              ...this.parent?.(),
+              markdown: {
+                // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
+                serialize(state: any, node: any, parent: any, index: number) {
+                  // A bullet list next to a task list is written as part of one
+                  // markdown list, separated by a blank line, which makes that
+                  // whole list loose on reload. Write the bullets loose up front
+                  // so the first save is already what a reload produces.
+                  const isList = (n: { type: { name: string } } | null) =>
+                    n?.type.name === "taskList" || n?.type.name === "bulletList";
+                  const prev = parent && index > 0 ? parent.child(index - 1) : null;
+                  const next =
+                    parent && index + 1 < parent.childCount ? parent.child(index + 1) : null;
+                  const list =
+                    isList(prev) || isList(next)
+                      ? node.type.create({ ...node.attrs, tight: false }, node.content)
+                      : node;
+                  state.renderList(list, "  ", () => "- ");
+                },
+              },
+            };
+          },
+        });
+      }
+      if (child.name === "text") {
+        return (child as TiptapNode).extend({
+          addStorage() {
+            return {
+              markdown: {
+                // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
+                serialize(state: any, node: any, parent: any, index: number) {
+                  // An autolink's text is its URL: written as is, like
+                  // prosemirror-markdown's own text serializer does.
+                  if (state.inAutolink) {
+                    state.text(node.text ?? "", false);
+                    return;
+                  }
+                  // Escape as prosemirror-markdown's `text()` would (same
+                  // start-of-line rule), then break up a literal `==x==`, then
+                  // write it unescaped so the backslashes are not doubled.
+                  // Text right after a hard break starts a source line too:
+                  // unescaped, `# b` or `- b` there would reload as a new block.
+                  const inline = state.inlineContext;
+                  const afterBreak =
+                    index > 0 && parent?.child(index - 1).type.name === "hardBreak";
+                  const startOfLine = inline ? (inline.start && !inline.text) || afterBreak : false;
+                  const escaped = state.esc(escapeHtml(node.text ?? ""), startOfLine);
+                  state.text(
+                    highlightEdgeSpaces(escapeHighlightDelimiters(escaped), node, parent, index),
+                    false,
+                  );
+                },
+              },
+            };
+          },
+        });
+      }
+      return child;
+    });
+  },
+});
+
+/** Highlight, written and read as `==text==`. */
+export const HighlightMarkdown = Highlight.extend({
+  addStorage() {
+    return {
+      ...this.parent?.(),
+      markdown: {
+        // Not expelled: prosemirror-markdown's flanking fix-up would turn
+        // `sig=abc==&t=xyz==` into `sig=abc ==&t=xyz==`.
+        serialize: { open: "==", close: "==", mixable: true, expelEnclosingWhitespace: false },
+        parse: {
+          // biome-ignore lint/suspicious/noExplicitAny: markdown-it instance type not exported by tiptap-markdown
+          setup(md: any) {
+            if (md.__highlightAdded) return;
+            md.inline.ruler.before("emphasis", "highlight_mark", highlightRule);
+            md.__highlightAdded = true;
           },
         },
       },
@@ -302,27 +804,123 @@ export function unescapeWikiLinks(markdown: string): string {
   const unescapeSegment = (segment: string) =>
     segment.replace(/\\\[\\\[/g, "[[").replace(/\\\]\\\]/g, "]]");
 
-  // Odd indices of the split are code spans (the capture group), so only the
-  // even ones — the prose between them — get unescaped.
-  const unescapeOutsideCodeSpans = (line: string) =>
-    line
-      .split(/(`+[^`]*`+)/)
-      .map((part, i) => (i % 2 === 1 ? part : unescapeSegment(part)))
-      .join("");
-
-  let openFence: string | null = null;
+  // Open fence, if any: its marker, the blockquote depth it was opened at, and
+  // the column (after the `>` markers) where its marker sits.
+  let open: { fence: string; quotes: number; column: number } | null = null;
   return markdown
     .split("\n")
     .map((line) => {
-      const fence = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-      if (fence) {
-        if (openFence === null) openFence = fence;
-        else if (fence[0] === openFence[0] && fence.length >= openFence.length) openFence = null;
+      if (open) {
+        // Inside a fence every line is code. Only a closing fence in the
+        // opener's own container ends it: the same `>` depth, indented at
+        // most 3 past the opener's column, and nothing but the marker. List
+        // markers are not stripped here: `- ```` in code is code.
+        const inside = stripQuotes(line, open.quotes);
+        if (inside === null) {
+          open = null; // the blockquote holding the fence ended
+        } else {
+          const closing = inside.match(/^( *)(`{3,}|~{3,})[ \t]*$/);
+          if (
+            closing &&
+            closing[1].length <= open.column + 3 &&
+            closing[2][0] === open.fence[0] &&
+            closing[2].length >= open.fence.length
+          ) {
+            open = null;
+          }
+          return line;
+        }
+      }
+      const { quotes, afterQuotes } = splitQuotes(line);
+      const rest = afterQuotes.replace(/^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))*[ \t]*/, "");
+      const fence = rest.match(/^(`{3,}|~{3,})(.*)$/);
+      // A backtick fence's info string cannot contain a backtick (CommonMark);
+      // such a line is an inline code span, not a fence.
+      if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
+        open = { fence: fence[1], quotes, column: afterQuotes.length - rest.length };
         return line;
       }
-      return openFence === null ? unescapeOutsideCodeSpans(line) : line;
+      return unescapeOutsideCodeSpans(line, unescapeSegment);
     })
     .join("\n");
+}
+
+/** Count and strip a line's leading `>` markers. */
+function splitQuotes(line: string): { quotes: number; afterQuotes: string } {
+  let afterQuotes = line;
+  let quotes = 0;
+  for (;;) {
+    const quote = afterQuotes.match(/^ {0,3}> ?/);
+    if (!quote) break;
+    quotes++;
+    afterQuotes = afterQuotes.slice(quote[0].length);
+  }
+  return { quotes, afterQuotes };
+}
+
+/**
+ * Strip exactly `depth` leading `>` markers, or return null when the line has
+ * fewer (it is outside that blockquote). prosemirror-markdown writes a bare
+ * `>` for a blank line inside a quote, so a quoted line is never lazy.
+ */
+function stripQuotes(line: string, depth: number): string | null {
+  let rest = line;
+  for (let i = 0; i < depth; i++) {
+    const quote = rest.match(/^ {0,3}> ?/);
+    if (!quote) return null;
+    rest = rest.slice(quote[0].length);
+  }
+  return rest;
+}
+
+/**
+ * Apply `transform` to the prose of one line, leaving code spans untouched.
+ * Follows CommonMark: a run of n backticks opens a span that closes only at
+ * the next run of exactly n backticks; an unmatched run is literal text, and
+ * a backslash-escaped backtick never opens a span.
+ */
+function unescapeOutsideCodeSpans(line: string, transform: (prose: string) => string): string {
+  let out = "";
+  let proseStart = 0;
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch !== "`") {
+      i++;
+      continue;
+    }
+    let runEnd = i;
+    while (line[runEnd] === "`") runEnd++;
+    const runLength = runEnd - i;
+    // Find the next backtick run of exactly the same length.
+    let j = runEnd;
+    let close = -1;
+    while (j < line.length) {
+      if (line[j] !== "`") {
+        j++;
+        continue;
+      }
+      let k = j;
+      while (line[k] === "`") k++;
+      if (k - j === runLength) {
+        close = k;
+        break;
+      }
+      j = k;
+    }
+    if (close === -1) {
+      i = runEnd; // unmatched: literal backticks, still prose
+      continue;
+    }
+    out += transform(line.slice(proseStart, i)) + line.slice(i, close);
+    proseStart = close;
+    i = close;
+  }
+  return out + transform(line.slice(proseStart));
 }
 
 /**
@@ -412,6 +1010,86 @@ const ResolvedImage = Image.extend<ImageOptions & { resolveSrc: ImageResolver | 
   },
 });
 
+/**
+ * Write a code block so its text survives a reload byte for byte:
+ * - The fence is one backtick longer than the longest backtick run at the
+ *   start of a code line (at least 3), so a ``` line in the code cannot close it.
+ * - The code is always followed by a newline before the closing fence. The
+ *   parser drops exactly one trailing newline, so code ending in blank lines
+ *   keeps them (tiptap-markdown's `ensureNewLine` lost one per save).
+ * An empty block stays "```\n```". Parsing is tiptap-markdown's own.
+ */
+const BLANK_CODE_ATTR = "data-vt-blank-code";
+
+function withCodeBlockMarkdown(codeBlock: AnyExtension): AnyExtension {
+  return (codeBlock as TiptapNode).extend({
+    parseHTML() {
+      return [
+        {
+          tag: `pre[${BLANK_CODE_ATTR}]`,
+          preserveWhitespace: "full" as const,
+          priority: 60,
+          getContent: (dom, schema) =>
+            Fragment.from(schema.text((dom as Element).getAttribute(BLANK_CODE_ATTR) ?? "\n")),
+        },
+        ...(this.parent?.() ?? []),
+      ];
+    },
+    addStorage() {
+      return {
+        ...this.parent?.(),
+        markdown: {
+          parse: {
+            // tiptap-markdown's own parse setup, plus: a code block holding only
+            // whitespace keeps it. TipTap's HTML loader drops a text node that
+            // is just "\n", so the text also rides along in an attribute that
+            // this block's parse rule reads (see `parseHTML` above).
+            // biome-ignore lint/suspicious/noExplicitAny: markdown-it instance type not exported by tiptap-markdown
+            setup(this: { options: { languageClassPrefix?: string } }, md: any) {
+              md.set({ langPrefix: this.options.languageClassPrefix ?? "language-" });
+            },
+            updateDOM(element: Element) {
+              element.innerHTML = element.innerHTML.replace(/\n<\/code><\/pre>/g, "</code></pre>");
+              for (const pre of element.querySelectorAll("pre")) {
+                const text = pre.textContent ?? "";
+                if (text && !/\S/.test(text)) pre.setAttribute(BLANK_CODE_ATTR, text);
+                // A list item must start with a paragraph (schema), so a code
+                // block first in an item would be moved out of the list. Give
+                // it an empty first paragraph; `ParagraphMarkdown` writes that
+                // paragraph as nothing, so the item saves as `- ```` again.
+                const li = pre.parentElement;
+                if (
+                  li?.tagName === "LI" &&
+                  li.firstElementChild === pre &&
+                  !li.classList.contains("task-list-item")
+                ) {
+                  const before = pre.previousSibling;
+                  if (!before || !/\S/.test(before.textContent ?? "")) {
+                    pre.before(pre.ownerDocument.createElement("p"));
+                  }
+                }
+              }
+            },
+          },
+          // biome-ignore lint/suspicious/noExplicitAny: tiptap-markdown serializer types are not exported
+          serialize(state: any, node: any) {
+            const code: string = node.textContent;
+            let longest = 0;
+            for (const match of code.matchAll(/^[ \t]*(`+)/gm)) {
+              longest = Math.max(longest, match[1].length);
+            }
+            const fence = "`".repeat(Math.max(3, longest + 1));
+            state.write(`${fence}${node.attrs.language || ""}\n`);
+            if (code) state.text(`${code}\n`, false);
+            state.write(fence);
+            state.closeBlock(node);
+          },
+        },
+      };
+    },
+  });
+}
+
 export interface MarkdownExtensionOptions {
   /** Display-time image URL mapping (see `ResolvedImage`). */
   resolveImage?: ImageResolver | null;
@@ -446,10 +1124,14 @@ export function markdownExtensions(
   return [
     // Links never open on a plain click: the page must not navigate away (a
     // Tauri webview would leave the app). LinkClicks hands opening to the app.
-    StarterKit.configure({ codeBlock: false, paragraph: false, link: { openOnClick: false } }),
+    MarkdownStarterKit.configure({
+      codeBlock: false,
+      paragraph: false,
+      link: { openOnClick: false },
+    }),
     ParagraphMarkdown,
-    Highlight.configure({ multicolor: false }),
-    codeBlock,
+    HighlightMarkdown.configure({ multicolor: false }),
+    withCodeBlockMarkdown(codeBlock),
     TaskListMarkdown,
     TaskItemMarkdown.configure({ nested: true }),
     ResolvedImage.configure({
@@ -461,6 +1143,7 @@ export function markdownExtensions(
     TableRow,
     TableHeader,
     TableCell,
+    SerializerStateFix,
     Markdown.configure({
       html: false,
       transformPastedText: true,

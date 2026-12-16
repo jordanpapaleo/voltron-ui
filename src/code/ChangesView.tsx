@@ -3,13 +3,13 @@
 // by either model family. Ported from Forge's Changes tab.
 import { useRef, useState } from "react";
 import { ContextMenu } from "../chrome/ContextMenu";
+import type { Runtime } from "../common/types";
 import type { CodeBackend, CodeScope, ErrorReporter, FolderChangesView } from "./backend";
 import { DiffView } from "./DiffView";
-import { LETTER, logError, NO_PATHS } from "./shared";
-import { useScopedLoad } from "./use-scoped-load";
+import { LETTER, logError, NO_PATHS, type SharedChanges, useFolderChanges } from "./shared";
 
 /** The agents a review can run on. */
-export type ReviewRuntime = "claude-code" | "codex";
+export type ReviewRuntime = Runtime;
 
 export const reviewLabel = (runtime: ReviewRuntime) =>
   runtime === "codex" ? "Review with OpenAI…" : "Review with Claude…";
@@ -19,8 +19,14 @@ export interface ChangesViewProps {
   scope: CodeScope;
   /** Absolute paths the current chat created or edited ("this chat", "This chat only"). */
   touchedPaths?: ReadonlySet<string>;
-  /** Changing it reloads the changes. */
+  /** Changing it reloads the changes (unless they're the host's `changes`). */
   refreshKey?: unknown;
+  /**
+   * The host's change list, shared with its other views; the view then loads
+   * none itself. After a commit it calls `onChanged` (which must make the host
+   * reload them), else `changes.reload`.
+   */
+  changes?: SharedChanges;
   /** The workspace requires signed commits: unsigned repos can't commit. */
   requireSigned?: boolean;
   /** "Review changes" → a model family; the menu shows only when given. */
@@ -250,10 +256,9 @@ export function ChangesView({
   onInfo,
   onError = logError,
   onChanged,
+  changes,
 }: ChangesViewProps) {
-  const query = useScopedLoad(scope.id, "changes", () => backend.gitChanges(scope.id), {
-    refreshKey,
-  });
+  const query = useFolderChanges(backend, scope.id, refreshKey, changes);
   const [chatOnly, setChatOnly] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const folders = query.data;
@@ -283,7 +288,9 @@ export function ChangesView({
           onInfo={onInfo}
           onError={onError}
           onCommitted={() => {
-            query.reload();
+            // The host's list reloads through its refresh (`onChanged`); the
+            // view's own list reloads here.
+            if (!changes || !onChanged) query.reload();
             onChanged?.();
           }}
         />

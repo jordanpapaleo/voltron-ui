@@ -11,6 +11,10 @@ use super::{ChatStore, Result, StoreError};
 /// The setting that records the copy from Forge was made (its value: when).
 /// It lives in this store, so deleting the store makes the copy run again.
 pub const MIGRATED_FROM_FORGE: &str = "forge.migrated";
+/// Forge connections the copy couldn't read (a JSON list), kept here rather
+/// than in the live `connections` list, where one bad entry would hide the
+/// rest.
+pub const UNREADABLE_FORGE_CONNECTIONS: &str = "forge.connections.unreadable";
 
 impl ChatStore {
     /// Copies Forge's chats (with their events) and the `connections` setting
@@ -20,7 +24,8 @@ impl ChatStore {
     /// deleted. A failed copy leaves nothing behind, so it runs again next
     /// time, even if chats were made in between: a chat already in this store
     /// (same id) is kept as it is, with its own events, and the rest are
-    /// copied. Folders are left empty (the app's hooks supply them) and
+    /// copied. Connections are merged by id the same way (this store's entry
+    /// wins a clash). Folders are left empty (the app's hooks supply them) and
     /// Forge's PR fields move into `extra`. Returns the number of chats
     /// copied.
     pub fn migrate_from_forge(&self, forge_db: &Path) -> Result<usize> {
@@ -135,12 +140,33 @@ impl ChatStore {
                     |r| r.get(0),
                 )
                 .optional()?;
-            if let Some(value) = connections {
-                tx.execute(
-                    "INSERT INTO settings(key, value) VALUES ('connections', ?1)
-                     ON CONFLICT(key) DO NOTHING",
-                    [value],
-                )?;
+            if let Some(legacy) = connections {
+                // Forge's readable connections join this store's (on an id
+                // clash, this store's wins); unreadable ones are kept aside.
+                let current: Option<String> = tx
+                    .query_row(
+                        "SELECT value FROM settings WHERE key = 'connections'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let (live, aside) = merge_connections(current.as_deref(), &legacy);
+                let put = |key: &str, value: String| {
+                    tx.execute(
+                        "INSERT INTO settings(key, value) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        params![key, value],
+                    )
+                };
+                if let Some(value) = live {
+                    put("connections", value)?;
+                }
+                if !aside.is_empty() {
+                    put(
+                        UNREADABLE_FORGE_CONNECTIONS,
+                        serde_json::Value::Array(aside).to_string(),
+                    )?;
+                }
             }
         }
 
@@ -149,6 +175,47 @@ impl ChatStore {
             .map_err(|e| StoreError::Invalid(format!("migration failed: {e}")))?;
         Ok(copied.len())
     }
+}
+
+/// Merges Forge's `legacy` connections into this store's `current` list.
+/// Returns the new live list (`None`: leave it as it is) and the legacy
+/// entries that aren't readable `Connection`s, which never join the live
+/// list. A readable legacy entry is added unless `current` has its id; when
+/// `current` exists but isn't a list, nothing is merged and Forge's entries
+/// are all kept aside.
+fn merge_connections(
+    current: Option<&str>,
+    legacy: &str,
+) -> (Option<String>, Vec<serde_json::Value>) {
+    use serde_json::Value;
+    let readable =
+        |v: &Value| serde_json::from_value::<crate::connections::Connection>(v.clone()).is_ok();
+    let legacy: Vec<Value> = match serde_json::from_str::<Value>(legacy) {
+        Ok(Value::Array(entries)) => entries,
+        Ok(other) => return (None, vec![other]),
+        Err(_) => return (None, vec![Value::String(legacy.to_string())]),
+    };
+    let (good, mut aside): (Vec<Value>, Vec<Value>) = legacy.into_iter().partition(readable);
+    let mut live = match current.map(serde_json::from_str::<Value>) {
+        None => Vec::new(),
+        Some(Ok(Value::Array(entries))) => entries,
+        Some(_) => {
+            aside.extend(good);
+            return (None, aside);
+        }
+    };
+    let before = live.len();
+    for entry in good {
+        let id = entry.get("id").and_then(Value::as_str);
+        if !live
+            .iter()
+            .any(|m| m.get("id").and_then(Value::as_str) == id)
+        {
+            live.push(entry);
+        }
+    }
+    let changed = current.is_none() || live.len() > before;
+    (changed.then(|| Value::Array(live).to_string()), aside)
 }
 
 fn columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {

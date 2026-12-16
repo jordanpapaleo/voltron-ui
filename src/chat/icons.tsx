@@ -2,22 +2,7 @@
 // chat never depends on an app's icon bundle. "uil:angle-down" is the core
 // AngleDownIcon.
 
-type IconProps = { className?: string };
-
-function icon(d: string) {
-  return function Icon({ className = "h-4 w-4" }: IconProps) {
-    return (
-      <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-        <path fill="currentColor" d={d} />
-      </svg>
-    );
-  };
-}
-
-/** uil:times */
-export const TimesIcon = icon(
-  "m13.41 12l4.3-4.29a1 1 0 1 0-1.42-1.42L12 10.59l-4.29-4.3a1 1 0 0 0-1.42 1.42l4.3 4.29l-4.3 4.29a1 1 0 0 0 0 1.42a1 1 0 0 0 1.42 0l4.29-4.3l4.29 4.3a1 1 0 0 0 1.42 0a1 1 0 0 0 0-1.42Z",
-);
+import { icon } from "../common/icons";
 
 /** uil:minus-circle */
 export const MinusCircleIcon = icon(
@@ -27,11 +12,6 @@ export const MinusCircleIcon = icon(
 /** uil:check */
 export const CheckIcon = icon(
   "M18.71 7.21a1 1 0 0 0-1.42 0l-7.45 7.46l-3.13-3.14A1 1 0 1 0 5.29 13l3.84 3.84a1 1 0 0 0 1.42 0l8.16-8.16a1 1 0 0 0 0-1.47",
-);
-
-/** uil:angle-right */
-export const AngleRightIcon = icon(
-  "m14.83 11.29l-4.24-4.24a1 1 0 0 0-1.42 0a1 1 0 0 0 0 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41a1 1 0 0 0 .71.29a1 1 0 0 0 .71-.29l4.24-4.24a1 1 0 0 0 0-1.42",
 );
 
 /** uil:exclamation-triangle */
@@ -63,3 +43,5 @@ export const EllipsisVIcon = icon(
 export const FolderIcon = icon(
   "M19 5.5h-6.28l-.32-1a3 3 0 0 0-2.84-2H5a3 3 0 0 0-3 3v13a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-10a3 3 0 0 0-3-3m1 13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1h4.56a1 1 0 0 1 .95.68l.54 1.64a1 1 0 0 0 .95.68h7a1 1 0 0 1 1 1Z",
 );
+
+export { AngleRightIcon, TimesIcon } from "../common/icons";

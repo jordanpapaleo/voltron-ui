@@ -9,6 +9,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ChatBackend } from "./backend";
+import { type ChatClient, createChatClient } from "./client";
 import type { AccessRequest, Chat, StoredEvent } from "./types";
 
 const PLUGIN = "plugin:voltron-chat|";
@@ -158,4 +159,13 @@ export function tauriChatBackend(services: TauriChatServices = {}): ChatBackend 
         })) === "Ok"),
     fileUrl: (path) => convertFileSrc(path),
   };
+}
+
+/**
+ * An app's chat engine (this plugin) and shared store, made on first use:
+ * `export const chats = tauriChatClient()`, then `chats.backend()`,
+ * `chats.store()`, and `chats.reset()` between tests.
+ */
+export function tauriChatClient(services: TauriChatServices = {}): ChatClient {
+  return createChatClient(() => tauriChatBackend(services));
 }

@@ -42,6 +42,15 @@ export interface DockOptions {
    * window (see `ensurePinned`).
    */
   pinned?: DockTab[];
+  /**
+   * Every tool id the app can render. On load, tabs in a saved dock whose
+   * tool isn't listed (a tool removed or renamed since it was saved, or one
+   * not available in this build) are closed, see `pruneUnknownTools`. Pass
+   * the full set of valid ids, including tools that are only sometimes
+   * usable (e.g. one that needs an open folder), or their saved tabs are
+   * lost. Omit to keep every saved tab.
+   */
+  knownTools?: Iterable<string>;
 }
 
 /** What openTool needs to know about a tool. */
@@ -57,6 +66,11 @@ export interface DockStore {
   isLocked(toolId: string): boolean;
   /** Whether a tool's tabs are pinned (from `DockOptions.pinned`). */
   isPinned(toolId: string): boolean;
+  /**
+   * Whether a tab came back from saved state when the dock was created (an
+   * app restart), rather than being opened since or from `initial`.
+   */
+  wasRestored(tabId: string): boolean;
   subscribe(listener: () => void): () => void;
   /** Opens a tool as a new tab (or focuses its tab, for single-instance tools). Returns the tab id. */
   openTool(tool: ToolRef, options?: { data?: unknown; groupId?: string }): string;
@@ -86,12 +100,36 @@ let counter = 0;
 export const newDockId = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
-function load({ storageKey, initial }: DockOptions): DockState {
+/**
+ * Closes every tab whose tool isn't in `toolIds`. Windows left empty close
+ * too, except the last one. Returns the same state when nothing is unknown.
+ * Ignores locks: a locked tab of an unknown tool can't be rendered either.
+ */
+export function pruneUnknownTools(state: DockState, toolIds: Iterable<string>): DockState {
+  const known = new Set(toolIds);
+  const unknown = Object.values(state.groups).flatMap((g) =>
+    g.tabs.filter((t) => !known.has(t.tool)).map((t) => t.id),
+  );
+  let next = state;
+  for (const id of unknown) next = closeTab(next, id);
+  return next;
+}
+
+function load({ storageKey, initial, knownTools }: DockOptions): {
+  state: DockState;
+  saved: boolean;
+  /** Unknown tool tabs were removed, so the state differs from storage. */
+  pruned: boolean;
+} {
   try {
     const text = localStorage.getItem(storageKey);
-    return text === null ? initial : validateDock(JSON.parse(text), initial);
+    if (text === null) return { state: initial, saved: false, pruned: false };
+    const valid = validateDock(JSON.parse(text), initial);
+    if (valid === initial) return { state: initial, saved: false, pruned: false };
+    const state = knownTools ? pruneUnknownTools(valid, knownTools) : valid;
+    return { state, saved: true, pruned: state !== valid };
   } catch {
-    return initial;
+    return { state: initial, saved: false, pruned: false };
   }
 }
 
@@ -99,7 +137,12 @@ export function createDock(options: DockOptions): DockStore {
   const locked = options.locked ?? [];
   const lockedTools = new Set(locked.map((t) => t.tool));
   const isLocked: IsLocked = (toolId) => lockedTools.has(toolId);
-  let state = locked.length > 0 ? ensureLocked(load(options), locked) : load(options);
+  const loaded = load(options);
+  // Tabs that came back from saved state (not opened since, nor the app's initial layout).
+  const restored = new Set(
+    loaded.saved ? Object.values(loaded.state.groups).flatMap((g) => g.tabs.map((t) => t.id)) : [],
+  );
+  let state = locked.length > 0 ? ensureLocked(loaded.state, locked) : loaded.state;
   // A locked window is never the active group (stackLayout makes the first window active).
   if (isGroupLocked(state, state.layout.activeId, isLocked)) {
     const unlocked = groupIds(state).find((id) => !isGroupLocked(state, id, isLocked));
@@ -109,17 +152,22 @@ export function createDock(options: DockOptions): DockStore {
   const isPinned = (toolId: string) => pinnedTools.has(toolId);
   if (options.pinned?.length) state = ensurePinned(state, options.pinned);
   const listeners = new Set<() => void>();
+  const save = () => {
+    try {
+      localStorage.setItem(options.storageKey, JSON.stringify(state));
+    } catch {
+      /* The dock keeps working in memory when storage is unavailable. */
+    }
+  };
+  // Pruned tabs leave storage now, not on the next change.
+  if (loaded.pruned) save();
   let recent = [state.layout.activeId];
   const apply = (next: DockState) => {
     if (next === state) return;
     state = next;
     const active = state.layout.activeId;
     if (recent[0] !== active) recent = [active, ...recent.filter((id) => id !== active)];
-    try {
-      localStorage.setItem(options.storageKey, JSON.stringify(state));
-    } catch {
-      /* The dock keeps working in memory when storage is unavailable. */
-    }
+    save();
     for (const listener of listeners) listener();
   };
   const withLayout = (layout: DockState["layout"]) =>
@@ -127,6 +175,7 @@ export function createDock(options: DockOptions): DockStore {
   const lockedGroup = (groupId: string) => isGroupLocked(state, groupId, isLocked);
   return {
     getState: () => state,
+    wasRestored: (tabId) => restored.has(tabId),
     isLocked,
     isPinned,
     subscribe(listener) {

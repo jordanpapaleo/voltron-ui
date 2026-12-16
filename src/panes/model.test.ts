@@ -159,6 +159,39 @@ describe("resizeSplit", () => {
     expect(sizes[0] + sizes[1]).toBeCloseTo(1);
   });
 
+  /** Split the newest pane in a row 5 times: the last two get 1/32 each. */
+  function deep() {
+    let st = singlePane("p0");
+    for (let i = 1; i <= 5; i++) st = splitPane(st, `p${i - 1}`, "row", `p${i}`);
+    return st;
+  }
+  const allSizes = (node: LayoutNode): number[] =>
+    node.type === "pane" ? [] : [...node.sizes, ...node.children.flatMap(allSizes)];
+
+  it("split 5 times then resize keeps every fraction > 0 and the pair sum constant", () => {
+    const st = deep();
+    const root = st.root as { id: string; sizes: number[] };
+    const last = root.sizes.length - 2;
+    const pair = root.sizes[last] + root.sizes[last + 1];
+    expect(pair).toBeLessThan(2 * MIN_FRACTION);
+    for (const delta of [0.05, -0.05, 1, -1]) {
+      const next = resizeSplit(st, root.id, last, delta);
+      const sizes = (next.root as { sizes: number[] }).sizes;
+      for (const size of allSizes(next.root)) expect(size).toBeGreaterThan(0);
+      expect(sizes[last] + sizes[last + 1]).toBeCloseTo(pair);
+    }
+  });
+
+  it("layout from a repeated split → resize → reload validates", () => {
+    let st = deep();
+    const root = st.root as { id: string; sizes: number[] };
+    const last = root.sizes.length - 2;
+    st = resizeSplit(st, root.id, last, 0.07);
+    st = resizeSplit(st, root.id, last, -0.2);
+    const reloaded = validatePaneLayout(JSON.parse(JSON.stringify(st)), singlePane("fallback"));
+    expect(reloaded).toEqual(st);
+  });
+
   it("ignores unknown splits and out-of-range boundaries", () => {
     const s = two();
     expect(resizeSplit(s, "nope", 0, 0.1)).toBe(s);

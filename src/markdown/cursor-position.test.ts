@@ -83,9 +83,11 @@ describe("markdownIndexToTextOffset", () => {
     expect(markdownTextLength("\\[\\[Some Note\\]\\]")).toBe(13);
   });
 
-  it("keeps highlight and inline HTML literal — neither has a markdown-it rule", () => {
-    expect(markdownTextLength("a ==h== b")).toBe(9);
-    expect(markdownTextLength("a <u>u</u> b")).toBe(12);
+  it("treats ==highlight== and <u>underline</u> delimiters as syntax, other HTML as text", () => {
+    expect(markdownTextLength("a ==h== b")).toBe(5);
+    expect(markdownTextLength("a <u>u</u> b")).toBe(5);
+    expect(markdownTextLength("a <b>u</b> b")).toBe(12);
+    expect(markdownTextLength("a == b")).toBe(6);
   });
 
   it("drops link targets but keeps link labels", () => {

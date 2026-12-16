@@ -137,6 +137,8 @@ fn the_sink_emits_the_four_window_events() {
         &AccessRequest {
             id: "r1".into(),
             path: "/x".into(),
+            requested: "/x".into(),
+            changed_from: None,
             reason: "why".into(),
             exists: true,
         },

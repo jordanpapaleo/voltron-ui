@@ -181,6 +181,8 @@ fn access_requests_are_listed_and_answered() {
     assert!(h::chat_pending_access(&env.sup, &env.chat.id).is_empty());
     assert!(h::access_respond(&env.sup, &env.chat.id, "gone", true).is_err());
     let chat = h::chat_get(&env.store, &env.chat.id).unwrap();
+    // The real folder is granted (temp folders sit behind /var -> /private/var).
+    let outside = outside.canonicalize().unwrap();
     assert!(chat.folders.contains(&outside) || chat.primary_folder.as_ref() == Some(&outside));
 }
 

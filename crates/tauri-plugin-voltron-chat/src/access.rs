@@ -19,8 +19,16 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct AccessRequest {
     pub id: String,
-    /// The folder asked for (a file's folder when a file was named).
+    /// The real folder that Allow grants: symlinks resolved (a file's folder
+    /// when a file was named). What the card shows.
     pub path: PathBuf,
+    /// The folder as the agent named it (before symlinks were resolved). The
+    /// card mentions it when it differs from `path`.
+    pub requested: PathBuf,
+    /// Set on a card that replaces one whose folder changed before the user
+    /// allowed it: the folder `requested` led to then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_from: Option<PathBuf>,
     pub reason: String,
     /// False when the folder doesn't exist: the UI disables Allow.
     pub exists: bool,
@@ -59,9 +67,19 @@ pub(crate) struct Waiting {
     pub reply: mpsc::Sender<AccessReply>,
 }
 
-/// The folder an agent asked for: `~` expanded, `.`/`..` resolved, and a
-/// file named by its folder. Relative paths are refused.
-pub(crate) fn resolve(raw: &str) -> Result<PathBuf, String> {
+/// A folder an agent asked for: as it named it, and the real folder.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Resolved {
+    /// `~` expanded, `.`/`..` resolved, a file named by its folder.
+    pub requested: PathBuf,
+    /// `requested` with symlinks resolved, when it exists (else the same).
+    /// The folder shown and granted.
+    pub canonical: PathBuf,
+}
+
+/// The folder an agent asked for: `~` expanded, `.`/`..` resolved, a file
+/// named by its folder, and symlinks resolved. Relative paths are refused.
+pub(crate) fn resolve(raw: &str) -> Result<Resolved, String> {
     let raw = raw.trim();
     let path = match raw.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
@@ -75,12 +93,24 @@ pub(crate) fn resolve(raw: &str) -> Result<PathBuf, String> {
             "Give the folder's full path (absolute, or starting with ~), not {raw:?}."
         ));
     }
-    let path = clean(&path);
-    Ok(if path.is_file() {
+    Ok(locate(&path))
+}
+
+/// `resolve` for an absolute path (also used to check the folder again when
+/// the user allows it).
+pub(crate) fn locate(path: &Path) -> Resolved {
+    let path = clean(path);
+    let requested = if path.is_file() {
         path.parent().map(Path::to_path_buf).unwrap_or(path)
     } else {
         path
-    })
+    };
+    Resolved {
+        canonical: requested
+            .canonicalize()
+            .unwrap_or_else(|_| requested.clone()),
+        requested,
+    }
 }
 
 /// Resolves `.` and `..` without touching the disk.

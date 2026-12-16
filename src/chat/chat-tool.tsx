@@ -2,25 +2,20 @@
 // saved on the tab (`data.chatId`), so a remounted or restored tab reopens the
 // same chat. The tab is titled after the chat. Settings › Models comes with it.
 import { useEffect, useRef, useState } from "react";
+import type { ChatData, ErrorReporter } from "../common/types";
 import { Dock } from "../dock/Dock";
 import type { DockTab } from "../dock/model";
 import type { ToolContext, ToolDefinition } from "../tools/tool";
 import type { ChatBackend } from "./backend";
 import { ChatView, type ChatViewProps } from "./ChatView";
 import { useModelOptions } from "./model-options";
+import { resolveChoice } from "./models";
 import { ModelsSection } from "./models/ModelsSection";
 import { type ChatStore, useChat } from "./store";
 import type { Chat } from "./types";
 
 /** Where the Chat tool keeps its settings (the model new chats start on). */
 export const CHAT_SETTINGS_KEY = "voltron.chat";
-
-interface ChatData {
-  chatId?: string;
-  title?: string;
-}
-
-type ErrorReporter = (message: string, error?: unknown) => void;
 
 export interface ChatToolOptions {
   backend: ChatBackend;
@@ -30,7 +25,11 @@ export interface ChatToolOptions {
   scope: string;
   /** The primary folder of new chats; none when omitted. */
   defaultFolder?: string;
-  /** The agent new chats run on; default "claude-code". */
+  /**
+   * The agent new chats run on. Default: the agent of the first model default
+   * (`view.modelDefaults`, then the one saved in Settings › Models), else
+   * "claude-code".
+   */
   runtime?: string;
   label?: string;
   /** Tool id; default "chat". */
@@ -173,7 +172,7 @@ export function chatTool(options: ChatToolOptions): ToolDefinition {
     backend,
     scope,
     defaultFolder,
-    runtime = "claude-code",
+    runtime,
     label = "Chat",
     id = "chat",
     appName,
@@ -185,7 +184,11 @@ export function chatTool(options: ChatToolOptions): ToolDefinition {
     if (!pending) {
       pending = backend.chatCreate({
         scope,
-        runtime,
+        // The composer starts on the same resolved choice (see ChatSession).
+        runtime:
+          runtime ??
+          resolveChoice(undefined, ...(options.view?.modelDefaults ?? []), savedDefaultModel())
+            .runtime,
         ...(defaultFolder !== undefined && { primary: defaultFolder }),
       });
       creating.set(tabId, pending);

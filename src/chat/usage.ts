@@ -1,5 +1,5 @@
 /** Token and cost totals for a chat (the Usage tab). */
-import type { Turn } from "./turns";
+import type { Turn, TurnUsage } from "./turns";
 
 export interface UsageSummary {
   contextUsed: number;
@@ -14,15 +14,13 @@ export interface UsageSummary {
 
 /** Totals over every finished turn; context from the last finished one. */
 export function summarizeUsage(turns: Turn[]): UsageSummary | null {
-  const finished = turns.filter((t) => t.usage);
+  const finished = turns.filter((t): t is Turn & { usage: TurnUsage } => t.usage !== undefined);
   if (finished.length === 0) return null;
   // Crash/quit placeholders report no window; use the last real measurement.
-  const measured = finished.filter((t) => (t.usage?.contextWindow ?? 0) > 0);
-  const last = (measured.at(-1) ?? finished[finished.length - 1]).usage as NonNullable<
-    Turn["usage"]
-  >;
-  const sum = (pick: (u: NonNullable<Turn["usage"]>) => number | undefined) =>
-    finished.reduce((n, t) => n + (pick(t.usage as NonNullable<Turn["usage"]>) ?? 0), 0);
+  const measured = finished.filter((t) => t.usage.contextWindow > 0);
+  const last = (measured.at(-1) ?? finished[finished.length - 1]).usage;
+  const sum = (pick: (u: TurnUsage) => number | undefined) =>
+    finished.reduce((n, t) => n + (pick(t.usage) ?? 0), 0);
   const input = sum((u) => u.requestInputTokens);
   const cacheRead = sum((u) => u.cacheReadTokens);
   const cacheWrite = sum((u) => u.cacheWriteTokens);

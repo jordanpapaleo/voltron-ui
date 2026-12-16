@@ -1092,3 +1092,155 @@ describe("pinned tabs", () => {
     expect(buttonNames()).not.toContain("Close group");
   });
 });
+
+it("switching tabs takes focus out of the panel it hides", () => {
+  const { dock } = setup();
+  let first = "";
+  let second = "";
+  act(() => {
+    first = dock.openTool({ id: "chat", multiple: true });
+  });
+  const body = screen.getByRole("textbox", { name: `Body ${first}` });
+  body.focus();
+  expect(body).toHaveFocus();
+  act(() => {
+    second = dock.openTool({ id: "chat", multiple: true });
+  });
+  expect(screen.getByRole("textbox", { name: `Body ${second}` })).toBeVisible();
+  expect(body).not.toHaveFocus();
+});
+
+describe("divider drags (V-ISSUE-9, 11, 12)", () => {
+  beforeAll(() => {
+    // jsdom has no pointer capture.
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    proto.setPointerCapture ??= () => {};
+    proto.releasePointerCapture ??= () => {};
+    proto.hasPointerCapture ??= () => false;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const STACK_TOOLS: DockTool[] = [
+    { id: "header", label: "Header", locked: true },
+    { id: "a", label: "A" },
+    { id: "b", label: "B" },
+  ];
+
+  /** header (locked, content-sized) / A / B at equal saved ratios. */
+  function stack() {
+    localStorage.clear();
+    const dock = createDock({
+      storageKey: "stack",
+      initial: stackLayout([
+        { id: "header", tool: "header" },
+        { id: "a", tool: "a" },
+        { id: "b", tool: "b" },
+      ]),
+      locked: [{ id: "header", tool: "header" }],
+    });
+    const renders = vi.fn();
+    const view = render(
+      <Dock dock={dock} tools={STACK_TOOLS}>
+        {(tab) => {
+          renders(tab.id);
+          return (
+            <Dock.Tab title={tab.tool}>
+              <p>{tab.tool} body</p>
+            </Dock.Tab>
+          );
+        }}
+      </Dock>,
+    );
+    const workspace = view.container.querySelector("[data-vt-workspace]") as HTMLElement;
+    workspace.getBoundingClientRect = () =>
+      ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 1000,
+        right: 1000,
+        bottom: 1000,
+      }) as DOMRect;
+    const separator = screen.getByRole("separator", { name: "Resize panes" });
+    return { dock, view, separator, renders };
+  }
+
+  /** A's share of what A and B share, from the saved layout. */
+  const shareOfA = (dock: DockStore) => {
+    const sizes = (dock.getState().layout.root as { sizes: number[] }).sizes;
+    return sizes[1] / (sizes[1] + sizes[2]);
+  };
+
+  it("header/A/B stack: 10% pointer move moves the divider 10%", () => {
+    const { dock, separator } = stack();
+    expect(shareOfA(dock)).toBeCloseTo(0.5);
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 0, clientY: 500 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 0, clientY: 600 });
+    fireEvent.pointerUp(separator, { pointerId: 1, clientX: 0, clientY: 600 });
+    expect(shareOfA(dock)).toBeCloseTo(0.6);
+  });
+
+  it("previews pane geometry while dragging without saving or re-rendering tools", () => {
+    const { dock, separator, renders } = stack();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const before = dock.getState();
+    const panelA = document.querySelector('[data-vt-dock-tab="a"]') as HTMLElement;
+    const heightBefore = panelA.style.height;
+    renders.mockClear();
+
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 0, clientY: 500 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 0, clientY: 550 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 0, clientY: 600 });
+
+    expect(dock.getState()).toBe(before);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(renders).not.toHaveBeenCalled();
+    expect(panelA.style.height).not.toBe(heightBefore);
+  });
+
+  it("drag writes localStorage once", () => {
+    const { separator } = stack();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 0, clientY: 500 });
+    for (const y of [520, 540, 560, 580, 600]) {
+      fireEvent.pointerMove(separator, { pointerId: 1, clientX: 0, clientY: y });
+    }
+    fireEvent.pointerUp(separator, { pointerId: 1, clientX: 0, clientY: 600 });
+    expect(setItem.mock.calls.filter(([key]) => key === "stack")).toHaveLength(1);
+  });
+
+  it("cancel reverts", () => {
+    const { dock, separator } = stack();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const before = dock.getState();
+    const panelA = document.querySelector('[data-vt-dock-tab="a"]') as HTMLElement;
+    const heightBefore = panelA.style.height;
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 0, clientY: 500 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 0, clientY: 650 });
+    fireEvent.pointerCancel(separator, { pointerId: 1 });
+    expect(setItem.mock.calls).toEqual([]);
+    expect(dock.getState()).toBe(before);
+    expect(panelA.style.height).toBe(heightBefore);
+  });
+
+  it("keyboard resize commits per step", () => {
+    const { dock, separator } = stack();
+    fireEvent.keyDown(separator, { key: "ArrowDown" });
+    expect(shareOfA(dock)).toBeGreaterThan(0.5);
+  });
+
+  it("unmount mid-drag restores body cursor and userSelect", () => {
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    const { view, separator } = stack();
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1, clientX: 0, clientY: 500 });
+    expect(document.body.style.userSelect).toBe("none");
+    view.unmount();
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+  });
+});

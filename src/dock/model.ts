@@ -144,16 +144,28 @@ export function openTab(
   }
   const group = state.groups[target];
   const next = withGroup(state, target, { tabs: [...group.tabs, tab], activeTabId: tab.id });
-  return { ...next, layout: setActive(next.layout, target) };
+  return { ...next, layout: reveal(next.layout, target) };
+}
+
+/**
+ * Makes `groupId` the active window and makes sure it is visible: another
+ * window's maximize would hide it, so that is cleared. Its own maximize stays.
+ */
+function reveal(layout: PaneLayoutState, groupId: string): PaneLayoutState {
+  const shown =
+    layout.maximizedId !== null && layout.maximizedId !== groupId
+      ? { ...layout, maximizedId: null }
+      : layout;
+  return setActive(shown, groupId);
 }
 
 export function activateTab(state: DockState, tabId: string): DockState {
   const groupId = groupOf(state, tabId);
   if (!groupId) return state;
   const group = state.groups[groupId];
-  if (group.activeTabId === tabId && state.layout.activeId === groupId) return state;
-  const next = withGroup(state, groupId, { ...group, activeTabId: tabId });
-  return { ...next, layout: setActive(next.layout, groupId) };
+  const layout = reveal(state.layout, groupId);
+  if (group.activeTabId === tabId && layout === state.layout) return state;
+  return { ...withGroup(state, groupId, { ...group, activeTabId: tabId }), layout };
 }
 
 export function closeTab(
